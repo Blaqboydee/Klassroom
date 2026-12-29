@@ -94,12 +94,9 @@ export function useAttendance({ classroomIds }: UseAttendanceOptions = {}): UseA
   }, []);
 
   const deleteSession = useCallback(async (id: string): Promise<boolean> => {
-    const adminId = (() => { try { const u = localStorage.getItem("klassroom_user"); return u ? (JSON.parse(u) as { id: string }).id : undefined; } catch { return undefined; } })();
     try {
       const res = await fetch(`/api/attendance/${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ adminId }),
       });
       if (!res.ok) return false;
       setSessions((prev) => prev.filter((s) => s.id !== id));

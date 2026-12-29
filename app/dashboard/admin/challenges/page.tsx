@@ -5,28 +5,16 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import type { Challenge, ChallengeSubmission } from "@/models/Challenge";
+import { useSessionUser, signOut } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 
 export default function AdminChallenges() {
   const router = useRouter();
   const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("admin");
   const [navOpen, setNavOpen] = useState(false);
   const [showSignOutModal, setShowSignOutModal] = useState(false);
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) {
-        const u = JSON.parse(raw) as SessionUser;
-        if (u.role !== "admin") { router.replace("/dashboard/student"); return; }
-        setCurrentUser(u);
-      } else {
-        router.replace("/login");
-      }
-    } catch { /* ignore */ }
-  }, [router]);
 
   const { classrooms, loading: classroomsLoading } = useClassrooms({ adminId: currentUser?.id });
 
@@ -144,8 +132,7 @@ export default function AdminChallenges() {
   }
 
   function handleSignOut() {
-    try { localStorage.removeItem("klassroom_user"); } catch { /* ignore */ }
-    router.push("/login");
+    signOut(router);
   }
 
   const activeChallenge = challenges.find((c) => c.status === "active") ?? null;

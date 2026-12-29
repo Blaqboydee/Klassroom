@@ -7,8 +7,8 @@ import { useAssignments } from "@/hooks/useAssignments";
 import { useSubmissions } from "@/hooks/useSubmissions";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import type { Challenge, ChallengeSubmission } from "@/models/Challenge";
+import { useSessionUser, signOut } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 interface ClassStreak { classroomId: string; classroomName: string; streak: number; lastSubmissionDate: string | null; }
 interface ClassAttendance {
   classroomId: string;
@@ -22,16 +22,9 @@ interface ClassAttendance {
 
 export default function StudentDashboard() {
   const router = useRouter();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("student");
   const pathname = usePathname();
 
-  // Read session from localStorage (set by login/signup page)
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) setCurrentUser(JSON.parse(raw) as SessionUser);
-    } catch { /* ignore */ }
-  }, []);
 
   const studentId = currentUser?.id ?? "";
 
@@ -51,6 +44,11 @@ export default function StudentDashboard() {
   const [streakLoading, setStreakLoading] = useState(false);
   const [emailOptIn, setEmailOptIn] = useState<boolean | null>(null);
   const [togglingEmail, setTogglingEmail] = useState(false);
+  // Contact phone — null until the profile loads so the field doesn't flash empty.
+  const [phone, setPhone] = useState<string | null>(null);     // last saved value
+  const [phoneInput, setPhoneInput] = useState("");            // what's in the box
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [phoneSaved, setPhoneSaved] = useState(false);
 
   const fetchStreaks = async (id: string) => {
     setStreakLoading(true);
@@ -85,10 +83,34 @@ export default function StudentDashboard() {
   const fetchProfile = async (id: string) => {
     const res = await fetch(`/api/users/${encodeURIComponent(id)}`, { cache: "no-store" });
     if (res.ok) {
-      const data = await res.json() as { user: { emailOptIn?: boolean } };
+      const data = await res.json() as { user: { emailOptIn?: boolean; phone?: string } };
       setEmailOptIn(data.user.emailOptIn ?? false);
+      setPhone(data.user.phone ?? "");
+      setPhoneInput(data.user.phone ?? "");
     }
   };
+
+  async function handleSavePhone() {
+    const next = phoneInput.trim();
+    // Required — refuse to save a blank or too-short number (server enforces too).
+    if (!studentId || savingPhone || (next.match(/\d/g)?.length ?? 0) < 7) return;
+    setSavingPhone(true);
+    try {
+      const res = await fetch(`/api/users/${studentId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: next }),
+      });
+      if (res.ok) {
+        setPhone(next);
+        setPhoneInput(next);
+        setPhoneSaved(true);
+        setTimeout(() => setPhoneSaved(false), 2500);
+      }
+    } finally {
+      setSavingPhone(false);
+    }
+  }
 
   async function handleEmailOptInToggle() {
     if (!studentId || togglingEmail) return;
@@ -204,8 +226,7 @@ export default function StudentDashboard() {
   }
 
   function handleSignOut() {
-    try { localStorage.removeItem("klassroom_user"); } catch { /* ignore */ }
-    router.push("/login");
+    signOut(router);
   }
 
   // Build a quick lookup: assignmentId → submission
@@ -430,6 +451,51 @@ export default function StudentDashboard() {
             {challengeSubmitSuccess && <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--color-teal)", fontWeight: 600 }}>Submitted! Good luck 🎉</p>}
           </div>
         )}
+
+        {/* Contact phone — required */}
+        {currentUser && phone !== null && (() => {
+          const trimmed = phoneInput.trim();
+          const phoneValid = (trimmed.match(/\d/g)?.length ?? 0) >= 7;
+          const missing = !phone;            // required but none on file yet
+          return (
+            <div style={{ marginBottom: 14, padding: "12px 16px", background: "var(--color-paper-2)", borderRadius: 12, border: `1px solid ${missing ? "rgba(220,38,38,0.4)" : "var(--color-border)"}`, maxWidth: 440 }}>
+              <label htmlFor="phone" style={{ display: "block", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--color-ink-3)", fontWeight: 600, marginBottom: 4 }}>
+                Phone number <span style={{ color: "#dc2626" }}>*</span>
+              </label>
+              <p style={{ margin: "0 0 8px", fontSize: 13, color: missing ? "#dc2626" : "var(--color-ink-3)" }}>
+                {missing
+                  ? "Please add a phone number so your instructors can reach you — it's required."
+                  : "Your instructors can reach you on this. Required."}
+              </p>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  id="phone"
+                  type="tel"
+                  required
+                  className="form-input"
+                  placeholder="e.g. +234 801 234 5678"
+                  value={phoneInput}
+                  maxLength={32}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  style={{ flex: 1, minWidth: 180 }}
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleSavePhone}
+                  disabled={savingPhone || !phoneValid || trimmed === (phone ?? "")}
+                  style={{ padding: "8px 16px", fontSize: 14 }}
+                >
+                  {savingPhone ? "Saving…" : "Save"}
+                </button>
+                {phoneSaved && <span className="success-msg">Saved</span>}
+              </div>
+              {trimmed.length > 0 && !phoneValid && (
+                <p style={{ margin: "6px 0 0", fontSize: 12, color: "#dc2626" }}>Enter a valid phone number.</p>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Email notification toggle */}
         {currentUser && emailOptIn !== null && (

@@ -1,38 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createChallenge, findChallenges, findClassroomById, findUsersByIds,
-} from "../../../lib/db";
+import { createChallenge, findChallenges, findUsersByIds } from "../../../lib/db";
 import { sendChallengeEmail } from "../../../lib/email";
+import { requireClassroomAccess, requireClassroomOwner } from "../../../lib/auth";
 
-// GET /api/challenges?classroomId=xxx — list challenges for a classroom
+// GET /api/challenges?classroomId=xxx — challenges for a classroom the caller owns or is enrolled in
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const classroomId = searchParams.get("classroomId");
+  const classroomId = new URL(req.url).searchParams.get("classroomId");
   if (!classroomId) return NextResponse.json({ challenges: [] });
+
+  const check = await requireClassroomAccess(req, classroomId);
+  if (check.error) return check.error;
 
   const challenges = await findChallenges({ classroomId });
   return NextResponse.json({ challenges });
 }
 
-// POST /api/challenges — admin posts a new challenge
+// POST /api/challenges — classroom owner launches a challenge
 export async function POST(req: NextRequest) {
-  const body = await req.json() as {
-    classroomId: string;
-    adminId: string;
-    title: string;
+  const body = await req.json().catch(() => ({})) as {
+    classroomId?: string;
+    title?: string;
     description?: string;
-    windowMinutes: number;
+    windowMinutes?: number;
     prize?: string;
   };
 
-  const { classroomId, adminId, title, description, windowMinutes, prize } = body;
-  if (!classroomId || !adminId || !title?.trim() || !windowMinutes) {
-    return NextResponse.json({ error: "classroomId, adminId, title, and windowMinutes are required" }, { status: 400 });
+  const { classroomId, title, description, windowMinutes, prize } = body;
+  if (!classroomId || !title?.trim() || !windowMinutes) {
+    return NextResponse.json({ error: "classroomId, title, and windowMinutes are required" }, { status: 400 });
   }
+
+  const check = await requireClassroomOwner(req, classroomId);
+  if (check.error) return check.error;
+  const { classroom, user } = check;
 
   const challenge = await createChallenge({
     classroomId,
-    adminId,
+    adminId: user.id,
     title: title.trim(),
     description: description?.trim() ?? "",
     windowMinutes: Number(windowMinutes),
@@ -42,11 +46,11 @@ export async function POST(req: NextRequest) {
   });
 
   // Fire-and-forget: email enrolled students who opted in
-  findClassroomById(classroomId).then(async (classroom) => {
-    if (!classroom || classroom.memberIds.length === 0) return;
-    const students = await findUsersByIds(classroom.memberIds);
-    sendChallengeEmail(students, classroom, challenge).catch(() => { /* non-fatal */ });
-  }).catch(() => { /* non-fatal */ });
+  if (classroom.memberIds.length > 0) {
+    findUsersByIds(classroom.memberIds)
+      .then((students) => sendChallengeEmail(students, classroom, challenge))
+      .catch(() => { /* non-fatal */ });
+  }
 
   return NextResponse.json({ challenge }, { status: 201 });
 }

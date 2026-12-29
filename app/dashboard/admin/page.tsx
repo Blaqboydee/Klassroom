@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useStudents } from "@/hooks/useStudents";
@@ -9,20 +9,14 @@ import { useSubmissions } from "@/hooks/useSubmissions";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import { computeStreak } from "@/lib/streak";
 import type { Submission } from "@/models/Submission";
+import { useSessionUser, signOut } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 
 export default function AdminDashboard() {
   const router = useRouter();
   const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("admin");
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) setCurrentUser(JSON.parse(raw) as SessionUser);
-    } catch { /* ignore */ }
-  }, []);
 
   const { students, loading: studentsLoading } = useStudents();
   const { classrooms, loading: classroomsLoading, creating: creatingClassroom, createClassroom, updateClassroom, deleteClassroom, addMember, removeMember, refetch: refetchClassrooms } = useClassrooms({ adminId: currentUser?.id });
@@ -156,8 +150,7 @@ export default function AdminDashboard() {
   }
 
   function handleSignOut() {
-    try { localStorage.removeItem("klassroom_user"); } catch { /* ignore */ }
-    router.push("/login");
+    signOut(router);
   }
 
   return (
@@ -375,6 +368,7 @@ export default function AdminDashboard() {
                         <div>
                           <div style={{ fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>{s.name}</div>
                           <div style={{ fontSize: 14, color: "var(--color-ink-3)", fontFamily: "var(--font-mono)" }}>{s.email}</div>
+                          {s.phone && <div style={{ fontSize: 14, color: "var(--color-ink-3)", fontFamily: "var(--font-mono)" }}>{s.phone}</div>}
                         </div>
                         <button
                           title="Remove from this classroom"

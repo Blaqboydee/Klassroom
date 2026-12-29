@@ -1,18 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findClassroomById, removeMemberFromClassroom } from "../../../../lib/db";
+import { requireStudent } from "../../../../lib/auth";
 
-// POST /api/classrooms/leave — student leaves a classroom
+// POST /api/classrooms/leave — the signed-in student leaves a classroom
 export async function POST(req: NextRequest) {
-  const body = await req.json() as { classroomId: string; userId: string };
-  const { classroomId, userId } = body;
+  const check = await requireStudent(req);
+  if (check.error) return check.error;
 
-  if (!classroomId || !userId) {
-    return NextResponse.json({ error: "classroomId and userId are required" }, { status: 400 });
+  const body = await req.json().catch(() => ({})) as { classroomId?: string };
+  if (!body.classroomId) {
+    return NextResponse.json({ error: "classroomId is required" }, { status: 400 });
   }
 
-  const classroom = await findClassroomById(classroomId);
+  const classroom = await findClassroomById(body.classroomId);
   if (!classroom) return NextResponse.json({ error: "Classroom not found" }, { status: 404 });
 
-  const updated = await removeMemberFromClassroom(classroomId, userId);
-  return NextResponse.json({ classroom: updated });
+  await removeMemberFromClassroom(body.classroomId, check.user.id);
+  return NextResponse.json({ ok: true });
 }

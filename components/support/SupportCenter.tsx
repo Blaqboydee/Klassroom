@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSupportRealtime } from "@/hooks/useSupportRealtime";
+import { fetchSessionUser, dashboardFor, signOut } from "@/lib/session-client";
 import {
   getStoredSupportToken,
   storeSupportToken,
@@ -15,7 +16,6 @@ import {
 
 type Role = "student" | "admin";
 
-type SessionUser = { id: string; name: string; role: Role };
 
 function formatDate(value?: string | null) {
   if (!value) return "No activity yet";
@@ -68,15 +68,6 @@ function updateConversationPreview(
   );
 }
 
-function getSessionUser(): SessionUser | null {
-  try {
-    const raw = localStorage.getItem("klassroom_user");
-    return raw ? (JSON.parse(raw) as SessionUser) : null;
-  } catch {
-    return null;
-  }
-}
-
 export function SupportCenter({ role }: { role: Role }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -105,22 +96,23 @@ export function SupportCenter({ role }: { role: Role }) {
   const [creatingCase, setCreatingCase] = useState(false);
 
   useEffect(() => {
-    const user = getSessionUser();
-    if (!user) {
-      router.replace("/login");
-      return;
-    }
-    if (user.role !== role) {
-      router.replace(user.role === "admin" ? "/dashboard/admin" : "/dashboard/student");
-      return;
-    }
-    const savedToken = getStoredSupportToken();
-    const timer = window.setTimeout(() => {
+    let cancelled = false;
+    fetchSessionUser().then((user) => {
+      if (cancelled) return;
+      if (!user) {
+        router.replace("/login");
+        return;
+      }
+      if (user.role !== role) {
+        router.replace(dashboardFor(user.role));
+        return;
+      }
+      const savedToken = getStoredSupportToken();
       setToken(savedToken);
       setTokenDraft(savedToken);
       setEditingToken(!savedToken);
-    }, 0);
-    return () => window.clearTimeout(timer);
+    });
+    return () => { cancelled = true; };
   }, [role, router]);
 
   const loadConversations = useCallback(async () => {
@@ -283,10 +275,7 @@ export function SupportCenter({ role }: { role: Role }) {
   }
 
   function handleSignOut() {
-    try {
-      localStorage.removeItem("klassroom_user");
-    } catch {}
-    router.push("/login");
+    signOut(router);
   }
 
   const realtimeLabel =

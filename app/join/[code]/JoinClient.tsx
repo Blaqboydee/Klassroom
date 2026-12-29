@@ -3,7 +3,10 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { Classroom } from "@/models/Classroom";
+import { fetchSessionUser, type SessionUser } from "@/lib/session-client";
+
+// The public lookup only returns these fields.
+type Classroom = { id: string; name: string; code: string };
 
 interface Props {
   code: string;
@@ -32,29 +35,20 @@ export default function JoinClient({ code }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
 
-  // 2. Once classroom is loaded, check if the user is already logged in
+  // 2. Who's signed in (from the session cookie)? undefined = still checking.
+  const [sessionUser, setSessionUser] = useState<SessionUser | null | undefined>(undefined);
   useEffect(() => {
-    if (!classroom || status !== "idle") return;
-    let user: { id: string; name: string; role: string } | null = null;
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) user = JSON.parse(raw);
-    } catch { /* ignore */ }
+    fetchSessionUser().then(setSessionUser);
+  }, []);
 
-    if (!user || user.role !== "student") return;
-
-    // Already enrolled → just redirect
-    if (classroom.memberIds.includes(user.id)) {
-      router.push("/dashboard/student");
-      return;
-    }
-
-    // Auto-join then redirect
+  // 3. A signed-in student is joined automatically (idempotent if already enrolled).
+  useEffect(() => {
+    if (!classroom || !sessionUser || sessionUser.role !== "student" || status !== "idle") return;
     setStatus("joining");
     fetch("/api/classrooms/join", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: classroom.code, userId: user.id }),
+      body: JSON.stringify({ code: classroom.code }),
     })
       .then((r) => r.ok ? r.json() : Promise.reject())
       .then(() => {
@@ -62,19 +56,12 @@ export default function JoinClient({ code }: Props) {
         setTimeout(() => router.push("/dashboard/student"), 1200);
       })
       .catch(() => setStatus("error"));
-  }, [classroom, status, router]);
+  }, [classroom, sessionUser, status, router]);
 
-  // ── Detect admin logged in ──────────────────────────────────────────────────
-  let loggedInRole: string | null = null;
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) loggedInRole = (JSON.parse(raw) as { role: string }).role;
-    } catch { /* ignore */ }
-  }
+  const loggedInRole = sessionUser?.role ?? null;
 
   // ── Render ──────────────────────────────────────────────────────────────────
-  if (loadingClassroom) {
+  if (loadingClassroom || sessionUser === undefined) {
     return (
       <div style={wrapStyle}>
         <div className="card" style={cardStyle}>

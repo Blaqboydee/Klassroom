@@ -78,11 +78,10 @@ export function useAssignments(filter?: { classroomId?: string; classroomIds?: s
   }, []);
 
   const updateAssignment = useCallback(async (id: string, data: { title?: string; description?: string; dueDate?: string }): Promise<boolean> => {
-    const adminId = (() => { try { const u = localStorage.getItem("klassroom_user"); return u ? (JSON.parse(u) as { id: string }).id : undefined; } catch { return undefined; } })();
     const res = await fetch(`/api/assignments/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...data, adminId }),
+      body: JSON.stringify(data),
     });
     if (!res.ok) return false;
     const body = await res.json() as { assignment: Assignment };
@@ -91,11 +90,8 @@ export function useAssignments(filter?: { classroomId?: string; classroomIds?: s
   }, []);
 
   const deleteAssignment = useCallback(async (id: string): Promise<boolean> => {
-    const adminId = (() => { try { const u = localStorage.getItem("klassroom_user"); return u ? (JSON.parse(u) as { id: string }).id : undefined; } catch { return undefined; } })();
     const res = await fetch(`/api/assignments/${encodeURIComponent(id)}`, {
       method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ adminId }),
     });
     if (!res.ok) return false;
     setAssignments((prev) => prev.filter((a) => a.id !== id));

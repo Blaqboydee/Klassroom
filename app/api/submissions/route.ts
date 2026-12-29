@@ -1,54 +1,62 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findSubmissions, createSubmission, findAssignmentById, findAssignmentsByClassroomIds } from "../../../lib/db";
+import { findSubmissions, createSubmission, findAssignmentById, findAssignmentsByClassroomIds, findClassroomById } from "../../../lib/db";
+import { requireUser, requireStudent, filterAccessibleClassroomIds, accessibleClassrooms } from "../../../lib/auth";
 
-// GET /api/submissions — list submissions (optionally filtered by ?studentId=, ?assignmentId=, or ?classroomId= (repeatable))
+// GET /api/submissions — filters: ?studentId=, ?assignmentId=, ?classroomId= (repeatable)
+//   Students only ever get their own submissions.
+//   Admins only ever get submissions to assignments in classrooms they own.
 export async function GET(req: NextRequest) {
+  const check = await requireUser(req);
+  if (check.error) return check.error;
+  const { user } = check;
+
   const { searchParams } = new URL(req.url);
-  const studentId = searchParams.get("studentId") ?? undefined;
   const assignmentId = searchParams.get("assignmentId") ?? undefined;
-  const classroomIds = searchParams.getAll("classroomId");
+  const requestedClassroomIds = searchParams.getAll("classroomId");
 
-  if (classroomIds.length > 0) {
-    const assignments = await findAssignmentsByClassroomIds(classroomIds);
-    // If the classrooms exist but have no assignments yet, there can be no submissions.
-    if (assignments.length === 0) return NextResponse.json({ submissions: [] });
-    const assignmentIds = assignments.map((a) => a.id);
-    const submissions = await findSubmissions({ studentId, assignmentIds });
-    return NextResponse.json({ submissions });
-  }
+  // Scope to classrooms the caller can see, narrowed by any requested classroomIds.
+  const classroomIds = requestedClassroomIds.length > 0
+    ? await filterAccessibleClassroomIds(user, requestedClassroomIds)
+    : (await accessibleClassrooms(user)).map((c) => c.id);
 
-  const submissions = await findSubmissions({ studentId, assignmentId });
+  const assignments = await findAssignmentsByClassroomIds(classroomIds);
+  let assignmentIds = assignments.map((a) => a.id);
+  if (assignmentId) assignmentIds = assignmentIds.filter((id) => id === assignmentId);
+  if (assignmentIds.length === 0) return NextResponse.json({ submissions: [] });
+
+  const studentId = user.role === "student" ? user.id : (searchParams.get("studentId") ?? undefined);
+  const submissions = await findSubmissions({ studentId, assignmentIds });
   return NextResponse.json({ submissions });
 }
 
-// POST /api/submissions — student submits an assignment
+// POST /api/submissions — a student submits an assignment in a class they're enrolled in
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { studentId, assignmentId, link } = body as {
-    studentId: string;
-    assignmentId: string;
-    link: string;
-  };
+  const check = await requireStudent(req);
+  if (check.error) return check.error;
+  const studentId = check.user.id;
 
-  if (!studentId || !assignmentId || !link) {
-    return NextResponse.json(
-      { error: "studentId, assignmentId, and link are required" },
-      { status: 400 }
-    );
+  const body = await req.json().catch(() => ({}));
+  const { assignmentId, link } = body as { assignmentId?: string; link?: string };
+
+  if (!assignmentId || !link?.trim()) {
+    return NextResponse.json({ error: "assignmentId and link are required" }, { status: 400 });
+  }
+
+  const assignment = await findAssignmentById(assignmentId);
+  if (!assignment) return NextResponse.json({ error: "Assignment not found" }, { status: 404 });
+  const classroom = await findClassroomById(assignment.classroomId);
+  if (!classroom || !classroom.memberIds.includes(studentId)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const submittedAt = new Date().toISOString();
 
-  // Determine if late — a submission is late only after end-of-day (23:59:59 UTC) on the due date
-  const assignment = await findAssignmentById(assignmentId);
-  let isLate = false;
-  if (assignment) {
-    const dueEnd = new Date(assignment.dueDate);
-    dueEnd.setUTCHours(23, 59, 59, 999);
-    isLate = new Date(submittedAt) > dueEnd;
-  }
+  // Late only after end-of-day (23:59:59 UTC) on the due date
+  const dueEnd = new Date(assignment.dueDate);
+  dueEnd.setUTCHours(23, 59, 59, 999);
+  const isLate = new Date(submittedAt) > dueEnd;
 
-  const submission = await createSubmission({ studentId, assignmentId, link, submittedAt, isLate });
+  const submission = await createSubmission({ studentId, assignmentId, link: link.trim(), submittedAt, isLate });
 
   // No streak write: streaks are derived on read from submissions (see lib/streak.ts).
   return NextResponse.json({ submission }, { status: 201 });

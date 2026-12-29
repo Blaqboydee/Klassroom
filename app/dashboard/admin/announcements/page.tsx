@@ -1,24 +1,18 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import { useAnnouncements } from "@/hooks/useAnnouncements";
+import { useSessionUser, signOut } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 
 export default function AdminAnnouncements() {
   const router = useRouter();
   const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("admin");
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) setCurrentUser(JSON.parse(raw) as SessionUser);
-    } catch { /* ignore */ }
-  }, []);
 
   const { classrooms, loading: classroomsLoading } = useClassrooms({ adminId: currentUser?.id });
   const { announcements, loading: announcementsLoading, posting, post: postAnnouncement, remove: removeAnnouncement } = useAnnouncements(
@@ -59,8 +53,7 @@ export default function AdminAnnouncements() {
   const [showSignOutModal, setShowSignOutModal] = useState(false);
 
   function handleSignOut() {
-    try { localStorage.removeItem("klassroom_user"); } catch { /* ignore */ }
-    router.push("/login");
+    signOut(router);
   }
 
   return (

@@ -4,14 +4,14 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { useRouter, usePathname } from "next/navigation";
+import {usePathname} from "next/navigation";
 import type { Classroom } from "@/models/Classroom";
 import type { User } from "@/models/User";
 import type { Assignment } from "@/models/Assignment";
 import type { Submission } from "@/models/Submission";
 import type { Challenge, ChallengeSubmission } from "@/models/Challenge";
+import { useSessionUser } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 
 interface BoardRow {
   id: string;
@@ -136,26 +136,12 @@ function useActiveChallenge(classroomId: string | null) {
 }
 
 export default function LiveBoardPage() {
-  const router = useRouter();
   const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("admin");
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [classroomsLoading, setClassroomsLoading] = useState(true);
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) {
-        const user = JSON.parse(raw) as SessionUser;
-        if (user.role !== "admin") {
-          router.replace("/dashboard/student");
-          return;
-        }
-        setCurrentUser(user);
-      }
-    } catch { /* ignore */ }
-  }, [router]);
 
   useEffect(() => {
     if (!currentUser?.id) return;

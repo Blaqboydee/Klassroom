@@ -1,41 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findAssignments, findAssignmentsByClassroomIds, createAssignment, findClassroomById, findUsersByIds } from "../../../lib/db";
+import { findAssignmentsByClassroomIds, createAssignment, findUsersByIds } from "../../../lib/db";
 import { sendNewAssignmentEmails } from "../../../lib/email";
+import { requireUser, requireClassroomOwner, filterAccessibleClassroomIds } from "../../../lib/auth";
 
-// GET /api/assignments — list assignments, filtered by ?classroomId= (single or multiple)
-// Requires at least one classroomId — returns empty array otherwise to prevent data leaking.
+// GET /api/assignments?classroomId=… (repeatable) — assignments for classrooms
+// the caller owns (admin) or is enrolled in (student). Others are silently dropped.
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const classroomIds = searchParams.getAll("classroomId");
+  const check = await requireUser(req);
+  if (check.error) return check.error;
 
-  if (classroomIds.length === 0) {
-    return NextResponse.json({ assignments: [] });
-  }
+  const requested = new URL(req.url).searchParams.getAll("classroomId");
+  const classroomIds = await filterAccessibleClassroomIds(check.user, requested);
+  if (classroomIds.length === 0) return NextResponse.json({ assignments: [] });
 
-  let assignments;
-  if (classroomIds.length === 1) {
-    assignments = await findAssignments({ classroomId: classroomIds[0] });
-  } else {
-    assignments = await findAssignmentsByClassroomIds(classroomIds);
-  }
+  const assignments = await findAssignmentsByClassroomIds(classroomIds);
+  // Preserve the old single-classroom ordering (newest first).
+  if (requested.length === 1) assignments.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return NextResponse.json({ assignments });
 }
 
-// POST /api/assignments — create an assignment (admin only)
+// POST /api/assignments — create an assignment (classroom owner only)
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const { title, description, dueDate, classroomId } = body as {
-    title: string;
+    title?: string;
     description?: string;
-    dueDate: string;
-    classroomId: string;
+    dueDate?: string;
+    classroomId?: string;
   };
 
   if (!title || !dueDate || !classroomId) {
     return NextResponse.json({ error: "title, dueDate, and classroomId are required" }, { status: 400 });
   }
 
-  // TODO: verify admin role from auth token
+  const check = await requireClassroomOwner(req, classroomId);
+  if (check.error) return check.error;
+  const { classroom } = check;
+
   const assignment = await createAssignment({
     classroomId,
     title,
@@ -45,11 +46,11 @@ export async function POST(req: NextRequest) {
   });
 
   // Fire-and-forget: email enrolled students who opted in
-  findClassroomById(classroomId).then(async (classroom) => {
-    if (!classroom || classroom.memberIds.length === 0) return;
-    const students = await findUsersByIds(classroom.memberIds);
-    sendNewAssignmentEmails(students, classroom, assignment).catch(() => { /* non-fatal */ });
-  }).catch(() => { /* non-fatal */ });
+  if (classroom.memberIds.length > 0) {
+    findUsersByIds(classroom.memberIds)
+      .then((students) => sendNewAssignmentEmails(students, classroom, assignment))
+      .catch(() => { /* non-fatal */ });
+  }
 
   return NextResponse.json({ assignment }, { status: 201 });
 }

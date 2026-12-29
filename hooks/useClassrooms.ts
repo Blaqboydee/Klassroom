@@ -14,7 +14,7 @@ interface UseClassroomsReturn {
   loading: boolean;
   error: string | null;
   refetch: () => void;
-  createClassroom: (name: string, adminId: string) => Promise<Classroom | null>;
+  createClassroom: (name: string, _adminId?: string) => Promise<Classroom | null>; // caller identity comes from the session cookie
   joinClassroom: (code: string, userId: string) => Promise<{ classroom: Classroom | null; error?: string }>;
   leaveClassroom: (classroomId: string, userId: string) => Promise<boolean>;
   updateClassroom: (id: string, name: string) => Promise<boolean>;
@@ -61,13 +61,13 @@ export function useClassrooms({ adminId, memberId }: UseClassroomsOptions = {}):
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick, userId]);
 
-  const createClassroom = useCallback(async (name: string, adminId: string): Promise<Classroom | null> => {
+  const createClassroom = useCallback(async (name: string, _adminId?: string): Promise<Classroom | null> => {
     setCreating(true);
     try {
       const res = await fetch("/api/classrooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, adminId }),
+        body: JSON.stringify({ name }),
       });
       if (!res.ok) return null;
       const data = await res.json() as { classroom: Classroom };
@@ -121,11 +121,10 @@ export function useClassrooms({ adminId, memberId }: UseClassroomsOptions = {}):
   }, []);
 
   const updateClassroom = useCallback(async (id: string, name: string): Promise<boolean> => {
-    const adminId = (() => { try { const u = localStorage.getItem("klassroom_user"); return u ? (JSON.parse(u) as { id: string }).id : undefined; } catch { return undefined; } })();
     const res = await fetch(`/api/classrooms/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, adminId }),
+      body: JSON.stringify({ name }),
     });
     if (!res.ok) return false;
     const data = await res.json() as { classroom: Classroom };
@@ -134,11 +133,8 @@ export function useClassrooms({ adminId, memberId }: UseClassroomsOptions = {}):
   }, []);
 
   const deleteClassroom = useCallback(async (id: string): Promise<boolean> => {
-    const adminId = (() => { try { const u = localStorage.getItem("klassroom_user"); return u ? (JSON.parse(u) as { id: string }).id : undefined; } catch { return undefined; } })();
     const res = await fetch(`/api/classrooms/${encodeURIComponent(id)}`, {
       method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ adminId }),
     });
     if (!res.ok) return false;
     setClassrooms((prev) => prev.filter((c) => c.id !== id));
@@ -150,7 +146,7 @@ export function useClassrooms({ adminId, memberId }: UseClassroomsOptions = {}):
       const res = await fetch(`/api/classrooms/${encodeURIComponent(classroomId)}/members`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ adminId, email }),
+        body: JSON.stringify({ email }),
       });
       const json = await res.json() as { classroom?: Classroom; student?: User; error?: string };
       if (!res.ok) return { student: null, error: json.error ?? "Failed to add student." };
@@ -168,7 +164,7 @@ export function useClassrooms({ adminId, memberId }: UseClassroomsOptions = {}):
       const res = await fetch(`/api/classrooms/${encodeURIComponent(classroomId)}/members`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ adminId, userId }),
+        body: JSON.stringify({ userId }),
       });
       if (!res.ok) return false;
       const json = await res.json() as { classroom?: Classroom };

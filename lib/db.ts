@@ -43,6 +43,15 @@ function toId(doc: Record<string, unknown> & { _id?: unknown }) {
   return { id: (_id as ObjectId | undefined)?.toHexString() ?? "", ...rest };
 }
 
+// Users leave this module WITHOUT their password hash — nothing outside the
+// password-check helpers below ever needs it, and an API route returning a user
+// object must not be able to leak it by accident.
+function toUser(doc: Record<string, unknown> & { _id?: unknown }): User {
+  const { passwordHash: _omit, ...rest } = toId(doc) as Record<string, unknown>;
+  void _omit;
+  return rest as unknown as User;
+}
+
 // ─── Users ───────────────────────────────────────────────────────────────────
 // Everyone is a "user" — role field separates admins from students.
 
@@ -50,35 +59,38 @@ export async function findUsers(filter?: { role?: "student" | "admin" }): Promis
   const db = await getDb();
   const query = filter?.role ? { role: filter.role } : {};
   const docs = await db.collection("users").find(query).toArray();
-  return docs.map((d) => toId(d as Record<string, unknown> & { _id: ObjectId }) as unknown as User);
+  return docs.map((d) => toUser(d));
 }
 
 export async function findUserById(id: string): Promise<User | null> {
+  if (!ObjectId.isValid(id)) return null;
   const db = await getDb();
   const doc = await db.collection("users").findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
-  return toId(doc as Record<string, unknown> & { _id: ObjectId }) as unknown as User;
+  return toUser(doc);
 }
 
 export async function findUserByEmail(email: string): Promise<User | null> {
   const db = await getDb();
   const doc = await db.collection("users").findOne({ email: email.toLowerCase() });
   if (!doc) return null;
-  return toId(doc as Record<string, unknown> & { _id: ObjectId }) as unknown as User;
+  return toUser(doc);
 }
 
 export async function findUsersByIds(ids: string[]): Promise<User[]> {
   if (ids.length === 0) return [];
   const db = await getDb();
-  const objectIds = ids.map((id) => new ObjectId(id));
+  const objectIds = ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
   const docs = await db.collection("users").find({ _id: { $in: objectIds } }).toArray();
-  return docs.map((d) => toId(d as Record<string, unknown> & { _id: ObjectId }) as unknown as User);
+  return docs.map((d) => toUser(d));
 }
 
 export async function createUser(data: Omit<User, "id">): Promise<User> {
   const db = await getDb();
   const result = await db.collection("users").insertOne({ ...data, email: data.email.toLowerCase() });
-  return { id: result.insertedId.toHexString(), ...data };
+  const { passwordHash: _omit, ...rest } = data;
+  void _omit;
+  return { id: result.insertedId.toHexString(), ...rest, email: data.email.toLowerCase() };
 }
 
 // Hash a plaintext password for storage.
@@ -86,14 +98,34 @@ export async function hashPassword(plain: string): Promise<string> {
   return bcrypt.hash(plain, 12);
 }
 
-// Verify a plaintext password against a stored hash. Returns the user if valid, null otherwise.
-export async function verifyAdminPassword(email: string, plain: string): Promise<User | null> {
+// Check an email + password pair. Distinguishes "no password set yet" so legacy
+// accounts (students created before passwords were required) can be sent a
+// set-your-password link instead of being locked out.
+export type PasswordCheck =
+  | { ok: true; user: User }
+  | { ok: false; reason: "no_account" | "no_password" | "wrong_password" };
+
+export async function verifyUserPassword(email: string, plain: string): Promise<PasswordCheck> {
   const db = await getDb();
-  const doc = await db.collection("users").findOne({ email: email.toLowerCase(), role: "admin" });
-  if (!doc || !doc.passwordHash) return null;
+  const doc = await db.collection("users").findOne({ email: email.toLowerCase() });
+  if (!doc) return { ok: false, reason: "no_account" };
+  if (!doc.passwordHash) return { ok: false, reason: "no_password" };
   const ok = await bcrypt.compare(plain, doc.passwordHash as string);
-  if (!ok) return null;
-  return toId(doc as Record<string, unknown> & { _id: ObjectId }) as unknown as User;
+  if (!ok) return { ok: false, reason: "wrong_password" };
+  return { ok: true, user: toUser(doc) };
+}
+
+export async function userHasPassword(id: string): Promise<boolean> {
+  const db = await getDb();
+  const doc = await db.collection("users").findOne({ _id: new ObjectId(id) }, { projection: { passwordHash: 1 } });
+  return Boolean(doc?.passwordHash);
+}
+
+export async function setUserPassword(id: string, plain: string): Promise<boolean> {
+  const db = await getDb();
+  const passwordHash = await hashPassword(plain);
+  const result = await db.collection("users").updateOne({ _id: new ObjectId(id) }, { $set: { passwordHash } });
+  return result.matchedCount === 1;
 }
 
 export async function updateUser(id: string, data: Partial<Omit<User, "id">>): Promise<User | null> {
@@ -104,7 +136,7 @@ export async function updateUser(id: string, data: Partial<Omit<User, "id">>): P
     { returnDocument: "after" }
   );
   if (!result) return null;
-  return toId(result as Record<string, unknown> & { _id: ObjectId }) as unknown as User;
+  return toUser(result);
 }
 
 // ─── Classrooms ──────────────────────────────────────────────────────────────
@@ -132,6 +164,7 @@ export async function createClassroom(data: Omit<Classroom, "id">): Promise<Clas
 }
 
 export async function findClassroomById(id: string): Promise<Classroom | null> {
+  if (!ObjectId.isValid(id)) return null;
   const db = await getDb();
   const doc = await db.collection("classrooms").findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
@@ -195,6 +228,7 @@ export async function findAssignmentsByClassroomIds(classroomIds: string[]): Pro
 }
 
 export async function findAssignmentById(id: string): Promise<Assignment | null> {
+  if (!ObjectId.isValid(id)) return null;
   const db = await getDb();
   const doc = await db.collection("assignments").findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
@@ -247,6 +281,7 @@ export async function createSubmission(data: Omit<Submission, "id">): Promise<Su
 }
 
 export async function findSubmissionById(id: string): Promise<Submission | null> {
+  if (!ObjectId.isValid(id)) return null;
   const db = await getDb();
   const doc = await db.collection("submissions").findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
@@ -399,7 +434,7 @@ export async function getClassroomStreaks(
 }
 
 // ─── Backward-compat aliases ──────────────────────────────────────────────────
-// Used by /api/auth, /api/students, /api/submissions, /api/streaks routes.
+// Legacy names kept for older imports.
 export const findStudents = findUsers;
 export const findStudentById = findUserById;
 export const findStudentByEmail = findUserByEmail;
@@ -423,6 +458,14 @@ export async function createAnnouncement(data: Omit<Announcement, "id">): Promis
   const db = await getDb();
   const result = await db.collection("announcements").insertOne(data);
   return { id: result.insertedId.toHexString(), ...data };
+}
+
+export async function findAnnouncementById(id: string): Promise<Announcement | null> {
+  if (!ObjectId.isValid(id)) return null;
+  const db = await getDb();
+  const doc = await db.collection("announcements").findOne({ _id: new ObjectId(id) });
+  if (!doc) return null;
+  return toId(doc as Record<string, unknown> & { _id: ObjectId }) as unknown as Announcement;
 }
 
 export async function deleteAnnouncement(id: string): Promise<boolean> {
@@ -452,6 +495,7 @@ export async function findChallenges(filter: { classroomId: string }): Promise<C
 }
 
 export async function findChallengeById(id: string): Promise<Challenge | null> {
+  if (!ObjectId.isValid(id)) return null;
   const db = await getDb();
   const doc = await db.collection("challenges").findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
@@ -517,6 +561,7 @@ export async function findAttendanceSessions(filter: { classroomIds: string[] })
 }
 
 export async function findAttendanceSessionById(id: string): Promise<AttendanceSession | null> {
+  if (!ObjectId.isValid(id)) return null;
   const db = await getDb();
   const doc = await db.collection("attendance").findOne({ _id: new ObjectId(id) });
   if (!doc) return null;

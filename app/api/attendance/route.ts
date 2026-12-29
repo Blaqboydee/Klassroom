@@ -1,20 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  findAttendanceSessions,
-  upsertAttendanceSession,
-  findClassroomById,
-  findUserById,
-} from "../../../lib/db";
+import { findAttendanceSessions, upsertAttendanceSession, findClassrooms } from "../../../lib/db";
+import { requireAdmin, requireClassroomOwner } from "../../../lib/auth";
 import type { AttendanceRecord, AttendanceStatus } from "@/models/Attendance";
 
 const VALID_STATUSES: AttendanceStatus[] = ["present", "absent"];
 
-// GET /api/attendance?classroomId=xxx&classroomId=yyy — roll calls for those classrooms.
-// Requires at least one classroomId — returns an empty array otherwise so an
-// unfiltered call can never leak another instructor's register.
+// GET /api/attendance?classroomId=xxx&classroomId=yyy — roll calls for classrooms
+// the caller owns. Ids they don't own are dropped, so one instructor can never
+// read another's register. (Students see their own rate via /api/attendance/summary.)
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const classroomIds = searchParams.getAll("classroomId");
+  const check = await requireAdmin(req);
+  if (check.error) return check.error;
+
+  const requested = new URL(req.url).searchParams.getAll("classroomId");
+  const owned = new Set((await findClassrooms({ adminId: check.user.id })).map((c) => c.id));
+  const classroomIds = requested.filter((id) => owned.has(id));
   if (classroomIds.length === 0) {
     return NextResponse.json({ sessions: [] });
   }
@@ -26,18 +26,17 @@ export async function GET(req: NextRequest) {
 // Upserts on (classroomId, date): saving a date twice corrects it rather than
 // creating a second session.
 export async function POST(req: NextRequest) {
-  const body = await req.json() as {
+  const body = await req.json().catch(() => ({})) as {
     classroomId?: string;
-    adminId?: string;
     date?: string;
     note?: string;
     records?: AttendanceRecord[];
   };
-  const { classroomId, adminId, date, note, records } = body;
+  const { classroomId, date, note, records } = body;
 
-  if (!classroomId || !adminId || !date || !Array.isArray(records)) {
+  if (!classroomId || !date || !Array.isArray(records)) {
     return NextResponse.json(
-      { error: "classroomId, adminId, date, and records are required" },
+      { error: "classroomId, date, and records are required" },
       { status: 400 }
     );
   }
@@ -46,11 +45,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "date must be an ISO date (YYYY-MM-DD)" }, { status: 400 });
   }
 
-  const [classroom, caller] = await Promise.all([findClassroomById(classroomId), findUserById(adminId)]);
-  if (!classroom) return NextResponse.json({ error: "Classroom not found" }, { status: 404 });
-  if (!caller || caller.role !== "admin" || classroom.adminId !== adminId) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+  const check = await requireClassroomOwner(req, classroomId);
+  if (check.error) return check.error;
+  const { classroom } = check;
+  const adminId = check.user.id;
 
   // Only mark students actually on the roster, once each, with a known status.
   const members = new Set(classroom.memberIds);

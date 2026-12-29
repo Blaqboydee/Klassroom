@@ -7,20 +7,14 @@ import { useStudents } from "@/hooks/useStudents";
 import { useAssignments } from "@/hooks/useAssignments";
 import { useSubmissions } from "@/hooks/useSubmissions";
 import { useClassrooms } from "@/hooks/useClassrooms";
+import { useSessionUser, signOut } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 
 export default function AdminAssignments() {
   const router = useRouter();
   const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("admin");
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) setCurrentUser(JSON.parse(raw) as SessionUser);
-    } catch { /* ignore */ }
-  }, []);
 
   const { students, loading: studentsLoading } = useStudents();
   const { classrooms, loading: classroomsLoading } = useClassrooms({ adminId: currentUser?.id });
@@ -189,8 +183,7 @@ export default function AdminAssignments() {
   const [showSignOutModal, setShowSignOutModal] = useState(false);
 
   function handleSignOut() {
-    try { localStorage.removeItem("klassroom_user"); } catch { /* ignore */ }
-    router.push("/login");
+    signOut(router);
   }
 
   return (

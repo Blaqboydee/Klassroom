@@ -3,14 +3,15 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-type LoginState = "idle" | "loading" | "error" | "success";
+type LoginState = "idle" | "loading" | "error" | "success" | "setup-sent";
 
 // ─── Auth API call ────────────────────────────────────────────────────────────
+// On success the server sets an HttpOnly session cookie; nothing is stored client-side.
 async function loginUser(
-  email: string, password?: string
+  email: string, password: string
 ): Promise<
   | { ok: true; user: { id: string; name: string; role: "student" | "admin" } }
-  | { ok: false; needsPassword?: boolean; error: string }
+  | { ok: false; needsPasswordSetup?: boolean; error: string }
 > {
   const res = await fetch("/api/auth", {
     method: "POST",
@@ -18,12 +19,13 @@ async function loginUser(
     body: JSON.stringify({ email, password }),
   });
 
-  if (res.status === 404) return { ok: false, error: "No account found with that email. Check with your instructor." };
-  if (res.status === 401) {
-    const json = await res.json().catch(() => ({})) as { error?: string; needsPassword?: boolean };
-    return { ok: false, needsPassword: json.needsPassword, error: json.error ?? "Incorrect password." };
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({})) as { error?: string; needsPasswordSetup?: boolean };
+    if (res.status === 403 && json.needsPasswordSetup) return { ok: false, needsPasswordSetup: true, error: json.error ?? "" };
+    if (res.status === 401) return { ok: false, error: "Incorrect email or password." };
+    if (res.status === 429) return { ok: false, error: json.error ?? "Too many attempts. Try again in 15 minutes." };
+    return { ok: false, error: "Something went wrong. Please try again." };
   }
-  if (!res.ok) return { ok: false, error: "Something went wrong. Please try again." };
 
   const json = await res.json() as { user: { id: string; name: string; role: "student" | "admin" } };
   return { ok: true, user: json.user };
@@ -35,7 +37,6 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [step, setStep] = useState<"email" | "password">("email");
   const [state, setState] = useState<LoginState>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [navOpen, setNavOpen] = useState(false);
@@ -48,22 +49,26 @@ export default function LoginPage() {
   }, []);
 
   const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const busy = state === "loading" || state === "success";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!isValidEmail || state === "loading") return;
-    if (step === "password" && !password) return;
+    if (!isValidEmail || !password || busy) return;
 
     setState("loading");
     setErrorMsg("");
 
-    const result = await loginUser(email.trim(), step === "password" ? password : undefined);
+    const result = await loginUser(email.trim(), password);
 
     if (!result.ok) {
-      if (result.needsPassword) {
-        // Admin account detected — ask for password
-        setState("idle");
-        setStep("password");
+      if (result.needsPasswordSetup) {
+        // Account was created before passwords were required — email a set-password link.
+        await fetch("/api/auth/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email.trim() }),
+        }).catch(() => { /* the message below still tells them what to do */ });
+        setState("setup-sent");
         return;
       }
       setState("error");
@@ -72,7 +77,6 @@ export default function LoginPage() {
     }
 
     const user = result.user;
-    localStorage.setItem("klassroom_user", JSON.stringify({ id: user.id, name: user.name, role: user.role }));
     setState("success");
 
     // If arriving from an invite link, join the classroom first
@@ -80,7 +84,7 @@ export default function LoginPage() {
       await fetch("/api/classrooms/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: joinCode, userId: user.id }),
+        body: JSON.stringify({ code: joinCode }),
       }).catch(() => { /* non-fatal */ });
     }
 
@@ -134,9 +138,7 @@ export default function LoginPage() {
                   Welcome back
                 </h1>
                 <p className="text-[14px] font-light text-ink-3 leading-[1.55]">
-                  {step === "email"
-                    ? "Enter your email — we\u2019ll find your account automatically."
-                    : "Enter your instructor password to continue."}
+                  Sign in with your email and password.
                 </p>
               </div>
 
@@ -149,38 +151,38 @@ export default function LoginPage() {
                   <input
                     id="email"
                     type="email"
-                    className={`login-input${state === "error" && step === "email" ? " error" : ""}`}
+                    className={`login-input${state === "error" ? " error" : ""}`}
                     placeholder="you@example.com"
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
-                      if (state === "error") setState("idle");
-                      if (step === "password") { setStep("email"); setPassword(""); }
+                      if (state === "error" || state === "setup-sent") setState("idle");
                     }}
-                    disabled={state === "loading" || state === "success"}
-                    autoFocus={step === "email"}
+                    disabled={busy}
+                    autoFocus
                     autoComplete="email"
                   />
                 </div>
 
-                {step === "password" && (
-                  <div className="mb-4">
-                    <label htmlFor="password" className="block text-[13px] font-medium text-ink-2 mb-[6px] tracking-[0.01em]">
-                      Password
-                    </label>
+                <div className="mb-4">
+                    <div className="flex items-baseline justify-between mb-[6px]">
+                      <label htmlFor="password" className="block text-[13px] font-medium text-ink-2 tracking-[0.01em]">
+                        Password
+                      </label>
+                      <a href="/reset-password" className="text-[12px] text-ink-3 underline">Forgot password?</a>
+                    </div>
                     <div className="relative">
                       <input
                         id="password"
                         type={showPassword ? "text" : "password"}
                         className={`login-input pr-10${state === "error" ? " error" : ""}`}
-                        placeholder="Your instructor password"
+                        placeholder="Your password"
                         value={password}
                         onChange={(e) => {
                           setPassword(e.target.value);
                           if (state === "error") setState("idle");
                         }}
-                        disabled={state === "loading" || state === "success"}
-                        autoFocus
+                        disabled={busy}
                         autoComplete="current-password"
                       />
                       <button
@@ -197,7 +199,6 @@ export default function LoginPage() {
                       </button>
                     </div>
                   </div>
-                )}
 
                   {/* Error message */}
                   {state === "error" && (
@@ -210,11 +211,17 @@ export default function LoginPage() {
                     </div>
                   )}
 
+                  {state === "setup-sent" && (
+                    <div className="animate-slide-up mb-3 p-[10px_12px] rounded-[10px] bg-paper-2 border border-border text-[13px] text-ink-2 leading-[1.5]">
+                      Your account needs a password. We&apos;ve emailed a link to <strong>{email.trim()}</strong> to set one. It expires in 1 hour.
+                    </div>
+                  )}
+
                 {/* Submit button */}
                 <button
                   type="submit"
                   className={`submit-btn${state === "success" ? " success-btn" : ""}`}
-                  disabled={!isValidEmail || (step === "password" && !password) || state === "loading" || state === "success"}
+                  disabled={!isValidEmail || !password || busy}
                 >
                   {state === "loading" && <div className="spinner" />}
                   {state === "loading" && "Checking…"}
@@ -230,9 +237,9 @@ export default function LoginPage() {
                     </>
                   )}
 
-                  {(state === "idle" || state === "error") && (
+                  {(state === "idle" || state === "error" || state === "setup-sent") && (
                     <>
-                      {step === "email" ? "Continue" : "Sign in"}
+                      Sign in
                       <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
                         <path d="M3 7h8M7 3l4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
@@ -251,7 +258,7 @@ export default function LoginPage() {
                   <path d="M7.5 5v.5M7.5 7v3.5" stroke="var(--ink-3)" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
                 <p className="text-[12px] text-ink-3 leading-[1.55] font-light">
-                  Students sign in with email only. Instructors also need their password.
+                  Used to sign in with just your email? Klassroom now needs a password: <a href="/reset-password" className="underline">set one here</a>.
                   No account yet? <a href="/signup" className="underline">Sign up</a>.
                 </p>
               </div>

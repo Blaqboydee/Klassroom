@@ -1,25 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findUsers, createUser } from "../../../lib/db";
+import { findClassrooms, findUsersByIds } from "../../../lib/db";
+import { requireAdmin } from "../../../lib/auth";
 
-// GET /api/users — list users, optionally filtered by ?role=student|admin.
-// Streaks are per-class and derived separately via /api/streaks (see lib/streak.ts);
-// the streak field on these user records is not authoritative.
+// GET /api/users — an instructor's students: everyone enrolled in at least one
+// classroom they own. Never the whole user table. (The old ?role=student query
+// is accepted and ignored — this only ever returns students.)
+// Per-class streaks are derived separately via /api/streaks (see lib/streak.ts).
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const role = searchParams.get("role") as "student" | "admin" | null;
-  const users = await findUsers(role ? { role } : undefined);
+  const check = await requireAdmin(req);
+  if (check.error) return check.error;
+
+  const classrooms = await findClassrooms({ adminId: check.user.id });
+  const memberIds = [...new Set(classrooms.flatMap((c) => c.memberIds))];
+  const users = (await findUsersByIds(memberIds))
+    .filter((u) => u.role === "student")
+    .map((u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone ?? "", emailOptIn: u.emailOptIn ?? false }));
   return NextResponse.json({ users });
-}
-
-// POST /api/users — create a new user (used internally; prefer /api/auth for registration)
-export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { name, email, role } = body as { name: string; email: string; role: "student" | "admin" };
-
-  if (!name || !email || !role) {
-    return NextResponse.json({ error: "name, email, and role are required" }, { status: 400 });
-  }
-
-  const user = await createUser({ name, email, role, streak: 0, lastSubmissionDate: null });
-  return NextResponse.json({ user }, { status: 201 });
 }

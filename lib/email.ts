@@ -7,7 +7,13 @@ import type { Assignment } from "@/models/Assignment";
 import type { Classroom } from "@/models/Classroom";
 import type { Challenge } from "@/models/Challenge";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Created on first send, not at import: the Resend constructor throws without a
+// key, which used to crash every route that merely imported this module.
+let resendClient: Resend | null = null;
+function resend(): Resend {
+  if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY is not set");
+  return (resendClient ??= new Resend(process.env.RESEND_API_KEY));
+}
 
 // Requires klassroom.cv to be verified in Resend (resend.com/domains).
 const FROM = "Klassroom <notifications@klassroom.cv>";
@@ -18,7 +24,10 @@ function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 }
 
-function baseTemplate(body: string) {
+const OPT_IN_FOOTER = `You're receiving this because you opted in to email notifications.
+          Log in to <a href="https://klassroom.cv" style="color:#00897b">klassroom.cv</a> to manage your preferences.`;
+
+function baseTemplate(body: string, footer: string = OPT_IN_FOOTER) {
   return `
 <!DOCTYPE html>
 <html>
@@ -31,8 +40,7 @@ function baseTemplate(body: string) {
           <p style="margin:0 0 28px;font-size:15px;font-weight:700;letter-spacing:0.04em;color:#00897b">Klassroom</p>
           ${body}
           <hr style="margin:28px 0;border:none;border-top:1px solid #e5e3de">
-          <p style="margin:0;font-size:11px;color:#aaa">You're receiving this because you opted in to email notifications.
-          Log in to <a href="https://klassroom.cv" style="color:#00897b">klassroom.cv</a> to manage your preferences.</p>
+          <p style="margin:0;font-size:11px;color:#aaa">${footer}</p>
         </td></tr>
       </table>
     </td></tr>
@@ -54,7 +62,7 @@ export async function sendNewAssignmentEmails(
 
   await Promise.allSettled(
     opted.map((student) =>
-      resend.emails.send({
+      resend().emails.send({
         from: FROM,
         to: student.email,
         subject: `New assignment: ${assignment.title} — ${classroom.name}`,
@@ -84,7 +92,7 @@ export async function sendGradedEmail(
 ) {
   if (!student.emailOptIn) return;
 
-  await resend.emails.send({
+  await resend().emails.send({
     from: FROM,
     to: student.email,
     subject: `Your submission was graded — ${assignment.title}`,
@@ -123,7 +131,7 @@ export async function sendAnnouncementEmails(
   // Resend's batch endpoint takes up to 100 emails per request, which also keeps
   // large broadcasts under the per-request rate limit.
   for (let i = 0; i < opted.length; i += 100) {
-    await resend.batch.send(
+    await resend().batch.send(
       opted.slice(i, i + 100).map((r) => ({
         from: FROM,
         to: r.email,
@@ -153,7 +161,7 @@ export async function sendChallengeEmail(
 
   await Promise.allSettled(
     opted.map((student) =>
-      resend.emails.send({
+      resend().emails.send({
         from: FROM,
         to: student.email,
         subject: `⚡ Challenge posted: ${challenge.title} — ${classroom.name}`,
@@ -174,4 +182,39 @@ export async function sendChallengeEmail(
       })
     )
   );
+}
+
+/**
+ * Send a set/reset-password link. Unlike the notification emails this ignores
+ * emailOptIn (it's account security mail) and is awaited by the caller so a
+ * Resend failure can be logged.
+ */
+export async function sendPasswordResetEmail(
+  user: Pick<User, "email" | "name">,
+  link: string,
+  firstTime: boolean,
+) {
+  const heading = firstTime ? "Set your Klassroom password" : "Reset your Klassroom password";
+  const intro = firstTime
+    ? "Klassroom now requires a password for every account. Click below to set yours — your classes, submissions and streaks are all still there."
+    : "Someone (hopefully you) asked to reset the password for this account.";
+  const { error } = await resend().emails.send({
+    from: FROM,
+    to: user.email,
+    subject: heading,
+    html: baseTemplate(
+      `
+      <h1 style="margin:0 0 12px;font-size:22px;color:#111">${heading}</h1>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#444">Hi ${escapeHtml(user.name)}, ${intro}</p>
+      <a href="${link}" style="display:inline-block;padding:12px 22px;background:#00897b;color:#fff;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none">${firstTime ? "Set password" : "Reset password"}</a>
+      <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#888">This link works once and expires in 1 hour.</p>
+      `,
+      "If you didn't ask for this, you can ignore this email — your account is unchanged.",
+    ),
+  });
+  if (error) throw new Error(error.message);
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 }

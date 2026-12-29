@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findClassroomByCode, addMemberToClassroom } from "../../../../lib/db";
+import { requireStudent, classroomForViewer } from "../../../../lib/auth";
 
-// POST /api/classrooms/join — student joins a classroom using a code
+// POST /api/classrooms/join — the signed-in student joins a classroom by code
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { code, userId } = body as { code: string; userId: string };
+  const check = await requireStudent(req);
+  if (check.error) return check.error;
+  const { user } = check;
 
-  if (!code?.trim() || !userId) {
-    return NextResponse.json({ error: "code and userId are required" }, { status: 400 });
+  const body = await req.json().catch(() => ({}));
+  const { code } = body as { code?: string };
+  if (!code?.trim()) {
+    return NextResponse.json({ error: "code is required" }, { status: 400 });
   }
 
   const classroom = await findClassroomByCode(code.trim());
@@ -15,11 +19,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "No classroom found with that code" }, { status: 404 });
   }
 
-  // Already a member — return classroom without error
-  if (classroom.memberIds.includes(userId)) {
-    return NextResponse.json({ classroom });
-  }
-
-  const updated = await addMemberToClassroom(classroom.id, userId);
-  return NextResponse.json({ classroom: updated ?? classroom });
+  const updated = classroom.memberIds.includes(user.id)
+    ? classroom
+    : (await addMemberToClassroom(classroom.id, user.id)) ?? classroom;
+  return NextResponse.json({ classroom: classroomForViewer(user, updated) });
 }

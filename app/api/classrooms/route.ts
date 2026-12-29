@@ -1,45 +1,45 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findClassrooms, createClassroom, findClassroomByCode } from "../../../lib/db";
+import { randomInt } from "crypto";
+import { createClassroom, findClassroomByCode } from "../../../lib/db";
+import { requireUser, requireAdmin, accessibleClassrooms, classroomForViewer } from "../../../lib/auth";
 
-// Generates a 6-character uppercase alphanumeric join code (no ambiguous chars)
+// 6-character uppercase join code (no ambiguous chars), from a CSPRNG.
 function generateCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
+  for (let i = 0; i < 6; i++) code += chars[randomInt(chars.length)];
   return code;
 }
 
-// GET /api/classrooms?adminId=X  — list classrooms the instructor owns
-// GET /api/classrooms?memberId=X — list classrooms the student has joined
-// GET /api/classrooms?code=X     — look up a single classroom by join code
+// GET /api/classrooms           — classrooms the caller owns (admin) or has joined (student)
+// GET /api/classrooms?code=X    — public lookup for the invite page: name + code only
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const adminId = searchParams.get("adminId") ?? undefined;
-  const memberId = searchParams.get("memberId") ?? undefined;
-  const code = searchParams.get("code");
+  const code = new URL(req.url).searchParams.get("code");
 
   if (code) {
     const classroom = await findClassroomByCode(code.trim().toUpperCase());
     if (!classroom) return NextResponse.json({ classroom: null }, { status: 404 });
-    return NextResponse.json({ classroom });
+    return NextResponse.json({ classroom: { id: classroom.id, name: classroom.name, code: classroom.code } });
   }
 
-  const classrooms = await findClassrooms({ adminId, memberId });
-  return NextResponse.json({ classrooms });
+  const check = await requireUser(req);
+  if (check.error) return check.error;
+  const classrooms = await accessibleClassrooms(check.user);
+  return NextResponse.json({ classrooms: classrooms.map((c) => classroomForViewer(check.user, c)) });
 }
 
 // POST /api/classrooms — instructor creates a new classroom
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { name, adminId } = body as { name: string; adminId: string };
+  const check = await requireAdmin(req);
+  if (check.error) return check.error;
 
-  if (!name?.trim() || !adminId) {
-    return NextResponse.json({ error: "name and adminId are required" }, { status: 400 });
+  const body = await req.json().catch(() => ({}));
+  const { name } = body as { name?: string };
+  if (!name?.trim()) {
+    return NextResponse.json({ error: "name is required" }, { status: 400 });
   }
 
-  // Ensure code is unique (retry up to 5 times — collision extremely unlikely)
+  // Ensure code is unique (retry a few times — collision extremely unlikely)
   let code = generateCode();
   for (let i = 0; i < 4; i++) {
     const existing = await findClassroomByCode(code);
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
   const classroom = await createClassroom({
     name: name.trim(),
     code,
-    adminId,
+    adminId: check.user.id,
     memberIds: [],
     createdAt: new Date().toISOString(),
   });

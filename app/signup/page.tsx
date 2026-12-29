@@ -11,6 +11,7 @@ async function registerUser(data: {
   email: string;
   role: "student" | "admin";
   password?: string;
+  phone?: string;
 }): Promise<{ ok: boolean; user?: { id: string; name: string; role: "student" | "admin" }; error?: string }> {
   const res = await fetch("/api/auth", {
     method: "PUT",
@@ -33,6 +34,7 @@ export default function SignupPage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [role, setRole] = useState<"student" | "admin">("student");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -51,14 +53,16 @@ export default function SignupPage() {
 
   const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const isValidName = name.trim().length >= 2;
-  const isValidPassword = role === "student" || (password.length >= 6 && password === confirmPassword);
-  const canSubmit = isValidEmail && isValidName && isValidPassword && state !== "loading" && state !== "success";
+  // Students must give a reachable number (admins don't need one).
+  const isValidPhone = role === "admin" || (phone.match(/\d/g)?.length ?? 0) >= 7;
+  const isValidPassword = password.length >= 8 && password === confirmPassword;
+  const canSubmit = isValidEmail && isValidName && isValidPhone && isValidPassword && state !== "loading" && state !== "success";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
 
-    if (role === "admin" && password !== confirmPassword) {
+    if (password !== confirmPassword) {
       setErrorMsg("Passwords do not match.");
       setState("error");
       return;
@@ -71,7 +75,8 @@ export default function SignupPage() {
       name: name.trim(),
       email: email.trim(),
       role,
-      password: role === "admin" ? password : undefined,
+      password,
+      phone: role === "student" ? phone.trim() : undefined,
     });
 
     if (!result.ok) {
@@ -80,10 +85,7 @@ export default function SignupPage() {
       return;
     }
 
-    // Persist session so dashboards can read the current user
-    if (result.user) {
-      localStorage.setItem("klassroom_user", JSON.stringify(result.user));
-    }
+    // The server set the session cookie on signup — nothing to store here.
     setState("success");
 
     // If arriving from an invite link, join the classroom first
@@ -91,7 +93,7 @@ export default function SignupPage() {
       await fetch("/api/classrooms/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: joinCode, userId: result.user.id }),
+        body: JSON.stringify({ code: joinCode }),
       }).catch(() => { /* non-fatal */ });
     }
 
@@ -241,12 +243,32 @@ export default function SignupPage() {
                     </div>
                   </div>
 
-                  {/* Password fields — admin only */}
-                  {role === "admin" && (
+                  {/* Phone — students only, required */}
+                  {role === "student" && (
+                    <div>
+                      <label htmlFor="phone" className="block text-[13px] font-medium text-ink-2 mb-[6px]">
+                        Phone number
+                      </label>
+                      <input
+                        id="phone"
+                        type="tel"
+                        className="signup-input"
+                        placeholder="e.g. +234 801 234 5678"
+                        value={phone}
+                        maxLength={32}
+                        onChange={(e) => setPhone(e.target.value)}
+                        disabled={state === "loading" || state === "success"}
+                        autoComplete="tel"
+                      />
+                      <p className="text-[12px] text-ink-3 mt-1">Your instructors use this to reach you.</p>
+                    </div>
+                  )}
+
+                  {/* Password fields — every account */}
                     <>
                       <div>
                         <label htmlFor="password" className="block text-[13px] font-medium text-ink-2 mb-[6px]">
-                          Password <span className="text-ink-3 font-normal">(min. 6 characters)</span>
+                          Password <span className="text-ink-3 font-normal">(min. 8 characters)</span>
                         </label>
                         <div className="relative">
                           <input
@@ -306,7 +328,6 @@ export default function SignupPage() {
                         )}
                       </div>
                     </>
-                  )}
 
                   {/* Submit */}
                   <button

@@ -8,8 +8,8 @@ import { useClassrooms } from "@/hooks/useClassrooms";
 import { useAttendance } from "@/hooks/useAttendance";
 import { computeAttendanceSummary } from "@/lib/attendance";
 import type { AttendanceStatus } from "@/models/Attendance";
+import { useSessionUser, signOut } from "@/lib/session-client";
 
-interface SessionUser { id: string; name: string; role: "student" | "admin"; }
 
 /** Today in the instructor's own timezone — not UTC, which can be a day off. */
 function todayLocal(): string {
@@ -24,18 +24,38 @@ function formatDate(iso: string): string {
   return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 }
 
+/** Add `days` to an ISO date, returning a new ISO date (timezone-safe). */
+function shiftDate(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const date = new Date(y, m - 1, d + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** The Monday (ISO date) of the week containing `iso` — the week's stable key. */
+function mondayOf(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const day = new Date(y, m - 1, d).getDay(); // 0 Sun … 6 Sat
+  return shiftDate(iso, day === 0 ? -6 : 1 - day);
+}
+
+/** A Monday key → "30 Nov – 6 Dec 2026" (that Mon–Sun span). */
+function formatWeekRange(mondayIso: string): string {
+  const [y, m, d] = mondayIso.split("-").map(Number);
+  const mon = new Date(y, m - 1, d);
+  const sun = new Date(y, m - 1, d + 6);
+  const monLabel = mon.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const sunLabel = sun.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return `${monLabel} – ${sunLabel}`;
+}
+
 export default function AdminAttendance() {
   const router = useRouter();
   const pathname = usePathname();
-  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const { user: currentUser } = useSessionUser("admin");
   const [date, setDate] = useState("");
 
-  // Session + today's date are read after mount so server and client render alike.
+  // Today's date is read after mount so server and client render alike.
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("klassroom_user");
-      if (raw) setCurrentUser(JSON.parse(raw) as SessionUser);
-    } catch { /* ignore */ }
     setDate(todayLocal());
   }, []);
 
@@ -130,6 +150,29 @@ export default function AdminAttendance() {
   // Students missing the last 2+ roll calls in a row.
   const atRisk = [...summaries.values()].filter((s) => s.absentStreak >= 2).length;
 
+  // ── Weekly export scope ─────────────────────────────────────────────────────
+  // Each week (Mon–Sun) that actually holds a roll call, newest first, so HR can
+  // be sent one week at a time rather than the whole term.
+  const availableWeeks = useMemo(() => {
+    const counts = new Map<string, number>(); // Monday key → sessions that week
+    for (const s of classSessions) {
+      const key = mondayOf(s.date);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.keys()]
+      .sort((a, b) => b.localeCompare(a))
+      .map((key) => ({ key, label: formatWeekRange(key), count: counts.get(key)! }));
+  }, [classSessions]);
+
+  // "all" = whole history; otherwise a Monday key. Derived (not an effect) so the
+  // pick falls back to the newest week until the user chooses, stays put while
+  // valid, and keeps an explicit "all" — without a render-after-render sync.
+  const [picked, setExportWeek] = useState<string>("");
+  const exportWeek =
+    picked === "all" || availableWeeks.some((w) => w.key === picked)
+      ? picked
+      : availableWeeks[0]?.key ?? "all";
+
   const [deleteModal, setDeleteModal] = useState<{ id: string; date: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -143,22 +186,31 @@ export default function AdminAttendance() {
 
   function exportCSV() {
     if (!selectedClassroom || classSessions.length === 0) return;
+    // Only the sessions in the chosen week (or every session when "all").
+    const inScope =
+      exportWeek === "all"
+        ? classSessions
+        : classSessions.filter((s) => mondayOf(s.date) === exportWeek);
+    if (inScope.length === 0) return;
+
     const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
-    const ordered = [...classSessions].reverse(); // oldest → newest reads better in a sheet
-    const headers = ["Student", "Email", ...ordered.map((s) => s.date), "Present", "Absent", "Attendance %"];
+    const ordered = [...inScope].sort((a, b) => a.date.localeCompare(b.date)); // oldest → newest reads better in a sheet
+    const headers = ["Student", "Phone", ...ordered.map((s) => s.date), "Present", "Absent", "Attendance %"];
     const rows = roster.map((s) => {
       const cells = ordered.map((session) => {
         const status = markLookup.get(`${s.id}:${session.id}`);
         return status === "present" ? "Present" : status === "absent" ? "Absent" : "–";
       });
-      const summary = summaries.get(s.id);
+      // Totals computed over just the exported sessions, so a weekly export
+      // reads "2 present / 1 absent" for the week, not the whole term.
+      const summary = computeAttendanceSummary(ordered, s.id);
       return [
         s.name,
-        s.email,
+        s.phone ?? "",
         ...cells,
-        String(summary?.present ?? 0),
-        String(summary?.absent ?? 0),
-        summary?.rate === null || summary === undefined ? "–" : `${summary.rate}%`,
+        String(summary.present),
+        String(summary.absent),
+        summary.rate === null ? "–" : `${summary.rate}%`,
       ];
     });
     const csv = [headers, ...rows].map((row) => row.map(escape).join(",")).join("\n");
@@ -166,7 +218,8 @@ export default function AdminAttendance() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${selectedClassroom.name.replace(/[^a-z0-9]/gi, "_")}_attendance.csv`;
+    const scope = exportWeek === "all" ? "all-dates" : `${exportWeek}_to_${shiftDate(exportWeek, 6)}`;
+    a.download = `${selectedClassroom.name.replace(/[^a-z0-9]/gi, "_")}_attendance_${scope}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -175,8 +228,7 @@ export default function AdminAttendance() {
   const [showSignOutModal, setShowSignOutModal] = useState(false);
 
   function handleSignOut() {
-    try { localStorage.removeItem("klassroom_user"); } catch { /* ignore */ }
-    router.push("/login");
+    signOut(router);
   }
 
   return (
@@ -380,22 +432,38 @@ export default function AdminAttendance() {
         </div>
 
         {/* Register */}
-        <div className="section-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div className="section-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
           <span>Register</span>
-          <button
-            className="copy-btn"
-            title="Export CSV"
-            style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 14, fontWeight: 600, padding: "4px 10px", border: "1px solid var(--color-border)", borderRadius: 8, background: "var(--color-paper-2)", color: "var(--color-ink-2)", cursor: "pointer", opacity: roster.length === 0 || classSessions.length === 0 ? 0.4 : 1 }}
-            disabled={roster.length === 0 || classSessions.length === 0}
-            onClick={exportCSV}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            Export CSV
-          </button>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <select
+              value={exportWeek}
+              onChange={(e) => setExportWeek(e.target.value)}
+              title="Choose which week to export"
+              disabled={classSessions.length === 0}
+              style={{ fontSize: 14, fontWeight: 600, padding: "4px 10px", border: "1px solid var(--color-border)", borderRadius: 8, background: "var(--color-paper-2)", color: "var(--color-ink-2)", cursor: "pointer", opacity: classSessions.length === 0 ? 0.4 : 1 }}
+            >
+              <option value="all">All dates</option>
+              {availableWeeks.map((w) => (
+                <option key={w.key} value={w.key}>
+                  Week of {w.label} ({w.count})
+                </option>
+              ))}
+            </select>
+            <button
+              className="copy-btn"
+              title="Export CSV"
+              style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 14, fontWeight: 600, padding: "4px 10px", border: "1px solid var(--color-border)", borderRadius: 8, background: "var(--color-paper-2)", color: "var(--color-ink-2)", cursor: "pointer", opacity: roster.length === 0 || classSessions.length === 0 ? 0.4 : 1 }}
+              disabled={roster.length === 0 || classSessions.length === 0}
+              onClick={exportCSV}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              Export CSV
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto border border-border rounded-2xl mb-3">
           {studentsLoading || sessionsLoading ? (
@@ -465,6 +533,7 @@ export default function AdminAttendance() {
                       <td>
                         <div className="student-name">{s.name}</div>
                         <div className="student-email">{s.email}</div>
+                        {s.phone && <div className="student-email">{s.phone}</div>}
                       </td>
                       <td className="center">
                         <span
