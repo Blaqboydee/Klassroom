@@ -34,6 +34,7 @@ export default function StudentAnnouncements() {
         <Link href="/dashboard/student" className="brand">Klass<span>room</span></Link>
         <div className="nav-links">
           <Link href="/dashboard/student" className={`nav-link-dash${pathname === "/dashboard/student" ? " active" : ""}`}>My assignments</Link>
+          <Link href="/dashboard/student/notes" className={`nav-link-dash${pathname?.startsWith("/dashboard/student/notes") ? " active" : ""}`}>Notes</Link>
           <Link href="/dashboard/student/announcements" className={`nav-link-dash${pathname === "/dashboard/student/announcements" ? " active" : ""}`}>Announcements</Link>
           <Link href="/dashboard/student/history" className={`nav-link-dash${pathname === "/dashboard/student/history" ? " active" : ""}`}>History</Link>
           {SUPPORT_ENABLED && <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`}>Support</Link>}
@@ -49,6 +50,7 @@ export default function StudentAnnouncements() {
       {navOpen && (
         <div className="nav-drawer">
           <Link href="/dashboard/student" className={`nav-link-dash${pathname === "/dashboard/student" ? " active" : ""}`} onClick={() => setNavOpen(false)}>My assignments</Link>
+          <Link href="/dashboard/student/notes" className={`nav-link-dash${pathname?.startsWith("/dashboard/student/notes") ? " active" : ""}`} onClick={() => setNavOpen(false)}>Notes</Link>
           <Link href="/dashboard/student/announcements" className={`nav-link-dash${pathname === "/dashboard/student/announcements" ? " active" : ""}`} onClick={() => setNavOpen(false)}>Announcements</Link>
           <Link href="/dashboard/student/history" className={`nav-link-dash${pathname === "/dashboard/student/history" ? " active" : ""}`} onClick={() => setNavOpen(false)}>History</Link>
           {SUPPORT_ENABLED && <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`} onClick={() => setNavOpen(false)}>Support</Link>}

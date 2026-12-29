@@ -298,6 +298,7 @@ export function SupportCenter({ role }: { role: Role }) {
             <>
               <Link href="/dashboard/admin" className={`nav-link-dash${pathname === "/dashboard/admin" ? " active" : ""}`}>Overview</Link>
               <Link href="/dashboard/admin/assignments" className={`nav-link-dash${pathname === "/dashboard/admin/assignments" ? " active" : ""}`}>Assignments</Link>
+              <Link href="/dashboard/admin/notes" className={`nav-link-dash${pathname?.startsWith("/dashboard/admin/notes") ? " active" : ""}`}>Notes</Link>
               <Link href="/dashboard/admin/announcements" className={`nav-link-dash${pathname === "/dashboard/admin/announcements" ? " active" : ""}`}>Announcements</Link>
               <Link href="/dashboard/admin/challenges" className={`nav-link-dash${pathname === "/dashboard/admin/challenges" ? " active" : ""}`}>Challenges</Link>
               <Link href="/dashboard/admin/support" className={`nav-link-dash${pathname === "/dashboard/admin/support" ? " active" : ""}`}>Support</Link>
@@ -306,6 +307,7 @@ export function SupportCenter({ role }: { role: Role }) {
           ) : (
             <>
               <Link href="/dashboard/student" className={`nav-link-dash${pathname === "/dashboard/student" ? " active" : ""}`}>My assignments</Link>
+              <Link href="/dashboard/student/notes" className={`nav-link-dash${pathname?.startsWith("/dashboard/student/notes") ? " active" : ""}`}>Notes</Link>
               <Link href="/dashboard/student/announcements" className={`nav-link-dash${pathname === "/dashboard/student/announcements" ? " active" : ""}`}>Announcements</Link>
               <Link href="/dashboard/student/history" className={`nav-link-dash${pathname === "/dashboard/student/history" ? " active" : ""}`}>History</Link>
               <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`}>Support</Link>
@@ -328,6 +330,7 @@ export function SupportCenter({ role }: { role: Role }) {
             <>
               <Link href="/dashboard/admin" className="nav-link-dash" onClick={() => setNavOpen(false)}>Overview</Link>
               <Link href="/dashboard/admin/assignments" className="nav-link-dash" onClick={() => setNavOpen(false)}>Assignments</Link>
+              <Link href="/dashboard/admin/notes" className="nav-link-dash" onClick={() => setNavOpen(false)}>Notes</Link>
               <Link href="/dashboard/admin/announcements" className="nav-link-dash" onClick={() => setNavOpen(false)}>Announcements</Link>
               <Link href="/dashboard/admin/challenges" className="nav-link-dash" onClick={() => setNavOpen(false)}>Challenges</Link>
               <Link href="/dashboard/admin/support" className="nav-link-dash active" onClick={() => setNavOpen(false)}>Support</Link>
@@ -336,6 +339,7 @@ export function SupportCenter({ role }: { role: Role }) {
           ) : (
             <>
               <Link href="/dashboard/student" className="nav-link-dash" onClick={() => setNavOpen(false)}>My assignments</Link>
+              <Link href="/dashboard/student/notes" className="nav-link-dash" onClick={() => setNavOpen(false)}>Notes</Link>
               <Link href="/dashboard/student/announcements" className="nav-link-dash" onClick={() => setNavOpen(false)}>Announcements</Link>
               <Link href="/dashboard/student/history" className="nav-link-dash" onClick={() => setNavOpen(false)}>History</Link>
               <Link href="/dashboard/student/support" className="nav-link-dash active" onClick={() => setNavOpen(false)}>Support</Link>

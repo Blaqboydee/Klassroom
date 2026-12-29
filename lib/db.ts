@@ -10,6 +10,7 @@ import type { Submission } from "@/models/Submission";
 import type { Announcement } from "@/models/Announcement";
 import type { Challenge, ChallengeSubmission } from "@/models/Challenge";
 import type { AttendanceRecord, AttendanceSession } from "@/models/Attendance";
+import type { Note } from "@/models/Note";
 import { computeStreak, type StreakResult } from "./streak";
 import { computeAttendanceSummary, type AttendanceSummary } from "./attendance";
 
@@ -686,4 +687,59 @@ export async function getClassroomAttendance(classroomId: string): Promise<Stude
     name: m.name,
     ...computeAttendanceSummary(sessions, m.id),
   }));
+}
+
+
+// ─── Class notes ──────────────────────────────────────────────────────────────
+
+function toNote(doc: Record<string, unknown> & { _id?: unknown }): Note {
+  return toId(doc) as unknown as Note;
+}
+
+// Newest class first; notes without a class number fall back to publish date.
+export async function findNotes(classroomIds: string[]): Promise<Note[]> {
+  if (classroomIds.length === 0) return [];
+  const db = await getDb();
+  const docs = await db.collection("notes")
+    .find({ classroomId: { $in: classroomIds } })
+    .sort({ classNumber: -1, publishAt: -1 })
+    .toArray();
+  return docs.map(toNote);
+}
+
+export async function findNoteById(id: string): Promise<Note | null> {
+  if (!ObjectId.isValid(id)) return null;
+  const db = await getDb();
+  const doc = await db.collection("notes").findOne({ _id: new ObjectId(id) });
+  return doc ? toNote(doc) : null;
+}
+
+export async function createNote(data: Omit<Note, "id">): Promise<Note> {
+  const db = await getDb();
+  const result = await db.collection("notes").insertOne({ ...data });
+  return { id: result.insertedId.toHexString(), ...data };
+}
+
+export async function updateNote(id: string, data: Partial<Omit<Note, "id" | "classroomId" | "uploadedBy" | "createdAt">>): Promise<Note | null> {
+  const db = await getDb();
+  const result = await db.collection("notes").findOneAndUpdate(
+    { _id: new ObjectId(id) },
+    { $set: { ...data, updatedAt: new Date().toISOString() } },
+    { returnDocument: "after" },
+  );
+  return result ? toNote(result) : null;
+}
+
+export async function deleteNote(id: string): Promise<boolean> {
+  const db = await getDb();
+  const result = await db.collection("notes").deleteOne({ _id: new ObjectId(id) });
+  return result.deletedCount === 1;
+}
+
+/** Delete a classroom's notes; returns their file keys so the caller can remove the files. */
+export async function deleteNotesByClassroomId(classroomId: string): Promise<string[]> {
+  const db = await getDb();
+  const docs = await db.collection("notes").find({ classroomId }, { projection: { fileKey: 1 } }).toArray();
+  if (docs.length > 0) await db.collection("notes").deleteMany({ classroomId });
+  return docs.map((d) => d.fileKey as string);
 }
