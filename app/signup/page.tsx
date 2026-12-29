@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
 
 type SignupState = "idle" | "loading" | "error" | "success";
 
@@ -12,6 +11,7 @@ async function registerUser(data: {
   role: "student" | "admin";
   password?: string;
   phone?: string;
+  join?: string;
 }): Promise<{ ok: boolean; user?: { id: string; name: string; role: "student" | "admin" }; error?: string }> {
   const res = await fetch("/api/auth", {
     method: "PUT",
@@ -31,7 +31,6 @@ async function registerUser(data: {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function SignupPage() {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -44,6 +43,7 @@ export default function SignupPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [joinCode, setJoinCode] = useState<string | null>(null);
+  const [resent, setResent] = useState<"idle" | "sending" | "sent">("idle");
 
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
@@ -77,6 +77,7 @@ export default function SignupPage() {
       role,
       password,
       phone: role === "student" ? phone.trim() : undefined,
+      join: joinCode ?? undefined,
     });
 
     if (!result.ok) {
@@ -85,21 +86,19 @@ export default function SignupPage() {
       return;
     }
 
-    // The server set the session cookie on signup — nothing to store here.
+    // No session yet: the account unlocks when they click the link we just emailed.
+    // An invite code travels inside that link, so the class join happens after confirming.
     setState("success");
+  }
 
-    // If arriving from an invite link, join the classroom first
-    if (joinCode && result.user?.role === "student") {
-      await fetch("/api/classrooms/join", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: joinCode }),
-      }).catch(() => { /* non-fatal */ });
-    }
-
-    setTimeout(() => {
-      router.push(role === "admin" ? "/dashboard/admin" : "/dashboard/student");
-    }, 1400);
+  async function resendVerification() {
+    setResent("sending");
+    await fetch("/api/auth/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim(), join: joinCode ?? undefined }),
+    }).catch(() => { /* same message either way */ });
+    setResent("sent");
   }
 
   return (
@@ -149,11 +148,26 @@ export default function SignupPage() {
                   Join your classroom
                 </h1>
                 <p className="text-[14px] font-light text-ink-3 leading-[1.55]">
-                  {role === "admin" ? "Create your instructor account. Set a password to protect it." : "Create your account in seconds. No password needed."}
+                  {role === "admin" ? "Create your instructor account." : "Create your account to join your class."}
                 </p>
               </div>
 
-              {/* Form */}
+              {/* Form — swapped for a "check your inbox" panel once the account exists */}
+              {state === "success" ? (
+                <div className="p-[14px_16px] bg-paper-2 rounded-[12px] border border-border text-[14px] text-ink-2 leading-[1.6]">
+                  <p className="font-medium text-ink mb-1">Check your email</p>
+                  <p>
+                    We sent a link to <strong>{email.trim()}</strong>. Click it to confirm your email and
+                    {joinCode ? " join your class." : " open your dashboard."} It expires in 24 hours.
+                  </p>
+                  <p className="mt-3 text-[13px] text-ink-3">
+                    Nothing there? Check spam, or{" "}
+                    <button type="button" className="underline" onClick={resendVerification} disabled={resent !== "idle"}>
+                      {resent === "idle" ? "send it again" : resent === "sending" ? "sending…" : "sent — check again in a minute"}
+                    </button>.
+                  </p>
+                </div>
+              ) : (
               <form onSubmit={handleSubmit} noValidate>
                 <div className="flex flex-col gap-3">
                   {/* Name */}
@@ -168,7 +182,7 @@ export default function SignupPage() {
                       placeholder="Adaeze Johnson"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      disabled={state === "loading" || state === "success"}
+                      disabled={state === "loading"}
                       autoFocus
                       autoComplete="name"
                     />
@@ -189,7 +203,7 @@ export default function SignupPage() {
                         setEmail(e.target.value);
                         if (state === "error") setState("idle");
                       }}
-                      disabled={state === "loading" || state === "success"}
+                      disabled={state === "loading"}
                       autoComplete="email"
                     />
                     {state === "error" && (
@@ -224,7 +238,7 @@ export default function SignupPage() {
                         type="button"
                         className={`role-option${role === "student" ? " selected-student" : ""}`}
                         onClick={() => { setRole("student"); setPassword(""); setConfirmPassword(""); }}
-                        disabled={state === "loading" || state === "success"}
+                        disabled={state === "loading"}
                       >
                         <span className="text-[22px]"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg></span>
                         <span className="role-option-label">Student</span>
@@ -234,7 +248,7 @@ export default function SignupPage() {
                         type="button"
                         className={`role-option${role === "admin" ? " selected-admin" : ""}`}
                         onClick={() => setRole("admin")}
-                        disabled={state === "loading" || state === "success"}
+                        disabled={state === "loading"}
                       >
                         <span className="text-[22px]"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
                         <span className="role-option-label">Instructor</span>
@@ -257,7 +271,7 @@ export default function SignupPage() {
                         value={phone}
                         maxLength={32}
                         onChange={(e) => setPhone(e.target.value)}
-                        disabled={state === "loading" || state === "success"}
+                        disabled={state === "loading"}
                         autoComplete="tel"
                       />
                       <p className="text-[12px] text-ink-3 mt-1">Your instructors use this to reach you.</p>
@@ -278,7 +292,7 @@ export default function SignupPage() {
                             placeholder="Create a secure password"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
-                            disabled={state === "loading" || state === "success"}
+                            disabled={state === "loading"}
                             autoComplete="new-password"
                           />
                           <button
@@ -307,7 +321,7 @@ export default function SignupPage() {
                             placeholder="Repeat your password"
                             value={confirmPassword}
                             onChange={(e) => setConfirmPassword(e.target.value)}
-                            disabled={state === "loading" || state === "success"}
+                            disabled={state === "loading"}
                             autoComplete="new-password"
                           />
                           <button
@@ -332,28 +346,12 @@ export default function SignupPage() {
                   {/* Submit */}
                   <button
                     type="submit"
-                    className={`submit-btn${state === "success" ? " success-btn" : ""}`}
+                    className="submit-btn"
                     disabled={!canSubmit}
                   >
                     {state === "loading" && <div className="spinner" />}
                     {state === "loading" && "Creating your account…"}
 
-                    {state === "success" && (
-                      <>
-                        <div className="check-circle">
-                          <svg width="11" height="11" viewBox="0 0 11 11" fill="none">
-                            <path
-                              d="M2 5.5l2.5 2.5 4.5-4.5"
-                              stroke="white"
-                              strokeWidth="1.6"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        </div>
-                        Account created — redirecting…
-                      </>
-                    )}
 
                     {(state === "idle" || state === "error") && (
                       <>
@@ -372,6 +370,7 @@ export default function SignupPage() {
                   </button>
                 </div>
               </form>
+              )}
 
               {/* Divider */}
               <div className="my-4 border-t border-border" />

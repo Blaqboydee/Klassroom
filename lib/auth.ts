@@ -208,45 +208,71 @@ export async function clearLoginFailures(email: string): Promise<void> {
   await db.collection("loginFailures").deleteMany({ email: email.toLowerCase() });
 }
 
-// ─── Password reset / first-time password setup ───────────────────────────────
+// ─── One-time email links (password reset/setup, email verification) ──────────
+// Both kinds live in `passwordResets`, told apart by `purpose`. Tokens created
+// before `purpose` existed are treated as "reset".
 
-const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
+// "setup" is a password-setup link an instructor sends in bulk: same flow as
+// "reset", but it lasts longer because students open those emails whenever.
+export type EmailTokenPurpose = "reset" | "setup" | "verify";
 
-const RESET_COOLDOWN_MS = 2 * 60 * 1000; // at most one email per 2 minutes per account
+const TOKEN_TTL_MS: Record<EmailTokenPurpose, number> = {
+  reset: 60 * 60 * 1000,           // 1 hour
+  setup: 7 * 24 * 60 * 60 * 1000,  // 7 days
+  verify: 24 * 60 * 60 * 1000,     // 24 hours
+};
+const TOKEN_COOLDOWN_MS = 2 * 60 * 1000; // at most one email per 2 minutes per account and purpose
+
+function purposeFilter(purpose: EmailTokenPurpose) {
+  return purpose === "verify" ? { purpose: "verify" } : { purpose: { $ne: "verify" } };
+}
 
 /**
- * Create a one-time reset token for a user. Returns the raw token (for the
- * email link), or null if a link was already sent in the last 2 minutes —
- * that stops the endpoint being used to spam someone's inbox.
+ * Create a one-time link token for a user. Returns the raw token (for the
+ * email link), or null if a link of this kind was sent in the last 2 minutes —
+ * that stops the endpoints being used to spam someone's inbox.
  */
-export async function createPasswordReset(userId: string): Promise<string | null> {
+export async function createEmailToken(userId: string, purpose: EmailTokenPurpose): Promise<string | null> {
   const db = await getDb();
   await ensureAuthIndexes(db);
   const recent = await db.collection("passwordResets").findOne({
     userId,
-    createdAt: { $gt: new Date(Date.now() - RESET_COOLDOWN_MS) },
+    ...purposeFilter(purpose),
+    createdAt: { $gt: new Date(Date.now() - TOKEN_COOLDOWN_MS) },
   });
   if (recent) return null;
-  // Only the newest link works.
-  await db.collection("passwordResets").deleteMany({ userId });
+  // Only the newest link of each kind works.
+  await db.collection("passwordResets").deleteMany({ userId, ...purposeFilter(purpose) });
   const token = newToken();
   const now = new Date();
   await db.collection("passwordResets").insertOne({
     tokenHash: hashToken(token),
     userId,
+    purpose,
     createdAt: now,
-    expiresAt: new Date(now.getTime() + RESET_TTL_MS),
+    expiresAt: new Date(now.getTime() + TOKEN_TTL_MS[purpose]),
   });
   return token;
 }
 
-/** Consume a reset token. Returns the userId it belonged to, or null if invalid/expired/used. */
-export async function consumePasswordReset(token: string): Promise<string | null> {
+/** Consume a token of the given kind. Returns its userId, or null if invalid/expired/used. */
+export async function consumeEmailToken(token: string, purpose: EmailTokenPurpose): Promise<string | null> {
   const db = await getDb();
-  const doc = await db.collection("passwordResets").findOneAndDelete({ tokenHash: hashToken(token) });
+  const doc = await db.collection("passwordResets").findOneAndDelete({ tokenHash: hashToken(token), ...purposeFilter(purpose) });
   if (!doc) return null;
   if ((doc.expiresAt as Date).getTime() <= Date.now()) return null;
   return doc.userId as string;
+}
+
+export const createPasswordReset = (userId: string) => createEmailToken(userId, "reset");
+// Consumes "reset" and "setup" links alike (both live under purpose != "verify").
+export const consumePasswordReset = (token: string) => consumeEmailToken(token, "reset");
+
+/** Where emailed links point. Comes from config, never the request's Host header. */
+export function appBaseUrl(req: NextRequest): string {
+  if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL.replace(/\/$/, "");
+  if (process.env.NODE_ENV === "development") return req.nextUrl.origin;
+  return "https://klassroom.cv";
 }
 
 export const MIN_PASSWORD_LENGTH = 8;

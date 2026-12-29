@@ -215,6 +215,57 @@ export async function sendPasswordResetEmail(
   if (error) throw new Error(error.message);
 }
 
+/**
+ * An instructor asks every passwordless student in their classes to set a password.
+ * Batched (100 per request) to stay under Resend's rate limit. Returns how many sends failed.
+ */
+export async function sendPasswordSetupInvites(
+  items: { user: Pick<User, "email" | "name">; link: string }[],
+  instructorName: string,
+): Promise<number> {
+  let failed = 0;
+  for (let i = 0; i < items.length; i += 100) {
+    const chunk = items.slice(i, i + 100);
+    const { error } = await resend().batch.send(
+      chunk.map(({ user, link }) => ({
+        from: FROM,
+        to: user.email,
+        subject: "Set your Klassroom password",
+        html: baseTemplate(
+          `
+          <h1 style="margin:0 0 12px;font-size:22px;color:#111">Set your Klassroom password</h1>
+          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#444">Hi ${escapeHtml(user.name)}, Klassroom now needs a password for every account. ${escapeHtml(instructorName)} asked us to send you this link so you can set yours before your next class. Your classes, submissions and streaks are all still there.</p>
+          <a href="${link}" style="display:inline-block;padding:12px 22px;background:#00897b;color:#fff;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none">Set password</a>
+          <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#888">This link works once and expires in 7 days. After that, use “Forgot password?” on the sign-in page.</p>
+          `,
+          "You're receiving this because your instructor added you to a class on Klassroom.",
+        ),
+      })),
+    );
+    if (error) failed += chunk.length;
+  }
+  return failed;
+}
+
+/** Confirm-your-email link sent at signup. Security mail: ignores emailOptIn. */
+export async function sendVerificationEmail(user: Pick<User, "email" | "name">, link: string) {
+  const { error } = await resend().emails.send({
+    from: FROM,
+    to: user.email,
+    subject: "Confirm your Klassroom email",
+    html: baseTemplate(
+      `
+      <h1 style="margin:0 0 12px;font-size:22px;color:#111">Confirm your email</h1>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#444">Hi ${escapeHtml(user.name)}, click below to confirm this is your email and finish setting up your Klassroom account.</p>
+      <a href="${link}" style="display:inline-block;padding:12px 22px;background:#00897b;color:#fff;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none">Confirm email</a>
+      <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#888">This link works once and expires in 24 hours.</p>
+      `,
+      "If you didn't create a Klassroom account, ignore this email — nothing will happen.",
+    ),
+  });
+  if (error) throw new Error(error.message);
+}
+
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 }

@@ -121,6 +121,19 @@ export async function userHasPassword(id: string): Promise<boolean> {
   return Boolean(doc?.passwordHash);
 }
 
+/** Students among `ids` who have never set a password (accounts from before passwords were required). */
+export async function findStudentsWithoutPassword(ids: string[]): Promise<User[]> {
+  const objectIds = ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+  if (objectIds.length === 0) return [];
+  const db = await getDb();
+  const docs = await db.collection("users").find({
+    _id: { $in: objectIds },
+    role: "student",
+    $or: [{ passwordHash: { $exists: false } }, { passwordHash: null }, { passwordHash: "" }],
+  }).toArray();
+  return docs.map((d) => toUser(d));
+}
+
 export async function setUserPassword(id: string, plain: string): Promise<boolean> {
   const db = await getDb();
   const passwordHash = await hashPassword(plain);

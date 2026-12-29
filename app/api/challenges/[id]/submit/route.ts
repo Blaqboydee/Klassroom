@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findChallengeById, createChallengeSubmission, findChallengeSubmissionByStudent, findClassroomById } from "../../../../../lib/db";
 import { requireStudent } from "../../../../../lib/auth";
+import { linkError } from "../../../../../lib/validation";
 
 // POST /api/challenges/[id]/submit — an enrolled student submits a solution link
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -13,6 +14,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!body.link?.trim()) {
     return NextResponse.json({ error: "link is required" }, { status: 400 });
   }
+  const badLink = linkError(body.link);
+  if (badLink) return NextResponse.json({ error: badLink }, { status: 400 });
 
   const challenge = await findChallengeById(id);
   if (!challenge) return NextResponse.json({ error: "Challenge not found" }, { status: 404 });

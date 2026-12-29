@@ -1,18 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findUserByEmail, findUserById, setUserPassword, userHasPassword } from "../../../../lib/db";
+import { findUserByEmail, findUserById, setUserPassword, userHasPassword, updateUser } from "../../../../lib/db";
 import {
   createPasswordReset, consumePasswordReset, endAllSessionsForUser, startSession,
-  clearLoginFailures, MIN_PASSWORD_LENGTH,
+  clearLoginFailures, appBaseUrl, MIN_PASSWORD_LENGTH,
 } from "../../../../lib/auth";
 import { sendPasswordResetEmail } from "../../../../lib/email";
-
-// The link host comes from config, never from the request's Host header —
-// otherwise an attacker could get us to email a link pointing at their site.
-function baseUrl(req: NextRequest) {
-  if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL.replace(/\/$/, "");
-  if (process.env.NODE_ENV === "development") return req.nextUrl.origin;
-  return "https://klassroom.cv";
-}
 
 // POST /api/auth/reset — email a set/reset-password link.
 // Always answers the same way so it can't be used to discover which emails have accounts.
@@ -29,7 +21,7 @@ export async function POST(req: NextRequest) {
   if (!token) return generic; // a link was sent moments ago
 
   const firstTime = !(await userHasPassword(user.id));
-  const link = `${baseUrl(req)}/reset-password?token=${encodeURIComponent(token)}`;
+  const link = `${appBaseUrl(req)}/reset-password?token=${encodeURIComponent(token)}`;
   try {
     await sendPasswordResetEmail(user, link, firstTime);
   } catch (err) {
@@ -61,6 +53,8 @@ export async function PUT(req: NextRequest) {
   }
 
   await setUserPassword(user.id, password);
+  // The link arrived at this inbox, which proves the person owns the email.
+  if (user.emailVerified === false) await updateUser(user.id, { emailVerified: true });
   // A password change signs out every other device.
   await endAllSessionsForUser(user.id);
   await clearLoginFailures(user.email);

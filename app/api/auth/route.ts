@@ -5,6 +5,7 @@ import {
   isLoginLocked, recordLoginFailure, clearLoginFailures,
   MIN_PASSWORD_LENGTH,
 } from "../../../lib/auth";
+import { sendVerificationLink } from "../../../lib/verification";
 
 function publicUser(u: { id: string; name: string; email: string; role: "student" | "admin" }) {
   return { id: u.id, name: u.name, email: u.email, role: u.role };
@@ -50,6 +51,13 @@ export async function POST(req: NextRequest) {
   }
 
   await clearLoginFailures(email);
+  if (result.user.emailVerified === false) {
+    // Right password, but the inbox hasn't been confirmed yet.
+    return NextResponse.json(
+      { error: "Confirm your email first — check your inbox for the link.", needsVerification: true },
+      { status: 403 },
+    );
+  }
   const res = NextResponse.json({ user: publicUser(result.user) });
   await startSession(res, result.user.id);
   return res;
@@ -58,7 +66,7 @@ export async function POST(req: NextRequest) {
 // PUT /api/auth — create an account and sign it in
 export async function PUT(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
-  const { name, email, role, password, phone } = body as { name?: string; email?: string; role?: "student" | "admin"; password?: string; phone?: string };
+  const { name, email, role, password, phone, join } = body as { name?: string; email?: string; role?: "student" | "admin"; password?: string; phone?: string; join?: string };
 
   if (!name?.trim() || !email?.trim() || !role) {
     return NextResponse.json({ error: "name, email, and role are required" }, { status: 400 });
@@ -101,12 +109,13 @@ export async function PUT(req: NextRequest) {
     streak: 0,
     lastSubmissionDate: null,
     passwordHash,
+    emailVerified: false,
     ...(role === "student" ? { phone: trimmedPhone } : {}),
   });
 
-  const res = NextResponse.json({ user: publicUser(user) }, { status: 201 });
-  await startSession(res, user.id);
-  return res;
+  // No session until they click the link in their inbox — proves the email is theirs.
+  await sendVerificationLink(req, user, role === "student" ? join : undefined);
+  return NextResponse.json({ user: publicUser(user), needsVerification: true }, { status: 201 });
 }
 
 // DELETE /api/auth — sign out

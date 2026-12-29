@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { findSubmissionById, updateSubmission, deleteSubmission, findAssignmentById, findClassroomById, findUserById } from "../../../../lib/db";
 import { sendGradedEmail } from "../../../../lib/email";
 import { requireUser } from "../../../../lib/auth";
+import { linkError } from "../../../../lib/validation";
 
 // PATCH /api/submissions/[id]
 //   Student (owner) updating link:      body = { link: string }
@@ -20,6 +21,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (user.role === "student") {
     if (existing.studentId !== user.id) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     if (!body.link?.trim()) return NextResponse.json({ error: "link is required" }, { status: 400 });
+    const badLink = linkError(body.link);
+    if (badLink) return NextResponse.json({ error: badLink }, { status: 400 });
     const updated = await updateSubmission(id, { link: body.link.trim() });
     return NextResponse.json({ submission: updated });
   }

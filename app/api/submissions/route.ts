@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findSubmissions, createSubmission, findAssignmentById, findAssignmentsByClassroomIds, findClassroomById } from "../../../lib/db";
 import { requireUser, requireStudent, filterAccessibleClassroomIds, accessibleClassrooms } from "../../../lib/auth";
+import { linkError } from "../../../lib/validation";
 
 // GET /api/submissions — filters: ?studentId=, ?assignmentId=, ?classroomId= (repeatable)
 //   Students only ever get their own submissions.
@@ -41,6 +42,8 @@ export async function POST(req: NextRequest) {
   if (!assignmentId || !link?.trim()) {
     return NextResponse.json({ error: "assignmentId and link are required" }, { status: 400 });
   }
+  const badLink = linkError(link);
+  if (badLink) return NextResponse.json({ error: badLink }, { status: 400 });
 
   const assignment = await findAssignmentById(assignmentId);
   if (!assignment) return NextResponse.json({ error: "Assignment not found" }, { status: 404 });

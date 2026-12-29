@@ -48,6 +48,11 @@ export const SUPPORT_TOKEN_STORAGE_KEY = "klassroom_support_token";
 export const SUPPORT_API_BASE_URL =
   (process.env.NEXT_PUBLIC_SUPPORT_API_BASE_URL ?? "http://localhost:5000").replace(/\/$/, "");
 
+// Support chat talks to a separate backend. Unless its URL is configured at
+// build time, hide the feature instead of shipping a tab that points at
+// localhost and fails for every user.
+export const SUPPORT_ENABLED = Boolean(process.env.NEXT_PUBLIC_SUPPORT_API_BASE_URL);
+
 function unwrapList(body: ConversationListResponse | SupportConversationListItemDto[]) {
   return Array.isArray(body) ? body : body.items ?? [];
 }

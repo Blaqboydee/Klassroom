@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-type LoginState = "idle" | "loading" | "error" | "success" | "setup-sent";
+type LoginState = "idle" | "loading" | "error" | "success" | "setup-sent" | "needs-verification";
 
 // ─── Auth API call ────────────────────────────────────────────────────────────
 // On success the server sets an HttpOnly session cookie; nothing is stored client-side.
@@ -11,7 +11,7 @@ async function loginUser(
   email: string, password: string
 ): Promise<
   | { ok: true; user: { id: string; name: string; role: "student" | "admin" } }
-  | { ok: false; needsPasswordSetup?: boolean; error: string }
+  | { ok: false; needsPasswordSetup?: boolean; needsVerification?: boolean; error: string }
 > {
   const res = await fetch("/api/auth", {
     method: "POST",
@@ -20,8 +20,9 @@ async function loginUser(
   });
 
   if (!res.ok) {
-    const json = await res.json().catch(() => ({})) as { error?: string; needsPasswordSetup?: boolean };
+    const json = await res.json().catch(() => ({})) as { error?: string; needsPasswordSetup?: boolean; needsVerification?: boolean };
     if (res.status === 403 && json.needsPasswordSetup) return { ok: false, needsPasswordSetup: true, error: json.error ?? "" };
+    if (res.status === 403 && json.needsVerification) return { ok: false, needsVerification: true, error: json.error ?? "" };
     if (res.status === 401) return { ok: false, error: "Incorrect email or password." };
     if (res.status === 429) return { ok: false, error: json.error ?? "Too many attempts. Try again in 15 minutes." };
     return { ok: false, error: "Something went wrong. Please try again." };
@@ -41,6 +42,7 @@ export default function LoginPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [joinCode, setJoinCode] = useState<string | null>(null);
+  const [resent, setResent] = useState(false);
 
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
@@ -69,6 +71,10 @@ export default function LoginPage() {
           body: JSON.stringify({ email: email.trim() }),
         }).catch(() => { /* the message below still tells them what to do */ });
         setState("setup-sent");
+        return;
+      }
+      if (result.needsVerification) {
+        setState("needs-verification");
         return;
       }
       setState("error");
@@ -156,7 +162,7 @@ export default function LoginPage() {
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
-                      if (state === "error" || state === "setup-sent") setState("idle");
+                      if (state === "error" || state === "setup-sent" || state === "needs-verification") setState("idle");
                     }}
                     disabled={busy}
                     autoFocus
@@ -211,6 +217,20 @@ export default function LoginPage() {
                     </div>
                   )}
 
+                  {state === "needs-verification" && (
+                    <div className="animate-slide-up mb-3 p-[10px_12px] rounded-[10px] bg-paper-2 border border-border text-[13px] text-ink-2 leading-[1.5]">
+                      Confirm your email first. We sent a link to <strong>{email.trim()}</strong> when you signed up.{" "}
+                      <button type="button" className="underline" disabled={resent} onClick={async () => {
+                        setResent(true);
+                        await fetch("/api/auth/verify", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ email: email.trim() }),
+                        }).catch(() => {});
+                      }}>{resent ? "Sent. Check your inbox." : "Send it again"}</button>
+                    </div>
+                  )}
+
                   {state === "setup-sent" && (
                     <div className="animate-slide-up mb-3 p-[10px_12px] rounded-[10px] bg-paper-2 border border-border text-[13px] text-ink-2 leading-[1.5]">
                       Your account needs a password. We&apos;ve emailed a link to <strong>{email.trim()}</strong> to set one. It expires in 1 hour.
@@ -237,7 +257,7 @@ export default function LoginPage() {
                     </>
                   )}
 
-                  {(state === "idle" || state === "error" || state === "setup-sent") && (
+                  {(state === "idle" || state === "error" || state === "setup-sent" || state === "needs-verification") && (
                     <>
                       Sign in
                       <svg width="14" height="14" viewBox="0 0 14 14" fill="none">

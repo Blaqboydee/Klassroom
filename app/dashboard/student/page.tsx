@@ -8,6 +8,8 @@ import { useSubmissions } from "@/hooks/useSubmissions";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import type { Challenge, ChallengeSubmission } from "@/models/Challenge";
 import { useSessionUser, signOut } from "@/lib/session-client";
+import { SUPPORT_ENABLED } from "@/lib/support";
+import { linkError } from "@/lib/validation";
 
 interface ClassStreak { classroomId: string; classroomName: string; streak: number; lastSubmissionDate: string | null; }
 interface ClassAttendance {
@@ -144,17 +146,7 @@ export default function StudentDashboard() {
   const [deletingSubId, setDeletingSubId] = useState<string | null>(null);
 
   function validateLink(url: string): string | null {
-    const trimmed = url.trim();
-    if (!trimmed) return null;
-    let parsed: URL;
-    try { parsed = new URL(trimmed); } catch { return "Enter a valid URL (e.g. https://github.com/you/project)"; }
-    if (parsed.protocol !== "https:") return "Link must start with https://";
-    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") return "Localhost links are not allowed";
-    if (parsed.hostname === "github.com") {
-      const parts = parsed.pathname.split("/").filter(Boolean);
-      if (parts.length < 2) return "GitHub link must include a repository (e.g. github.com/user/repo)";
-    }
-    return null;
+    return url.trim() ? linkError(url) : null;
   }
   const [joinCode, setJoinCode] = useState("");
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -313,7 +305,7 @@ export default function StudentDashboard() {
           <Link href="/dashboard/student" className={`nav-link-dash${pathname === "/dashboard/student" ? " active" : ""}`}>My assignments</Link>
           <Link href="/dashboard/student/announcements" className={`nav-link-dash${pathname === "/dashboard/student/announcements" ? " active" : ""}`}>Announcements</Link>
           <Link href="/dashboard/student/history" className={`nav-link-dash${pathname === "/dashboard/student/history" ? " active" : ""}`}>History</Link>
-          <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`}>Support</Link>
+          {SUPPORT_ENABLED && <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`}>Support</Link>}
           <button className="nav-signout" onClick={() => setShowSignOutModal(true)}>Sign out</button>
         </div>
         <button className="nav-burger" aria-label={navOpen ? "Close menu" : "Open menu"} onClick={() => setNavOpen((o) => !o)}>
@@ -328,7 +320,7 @@ export default function StudentDashboard() {
           <Link href="/dashboard/student" className={`nav-link-dash${pathname === "/dashboard/student" ? " active" : ""}`} onClick={() => setNavOpen(false)}>My assignments</Link>
           <Link href="/dashboard/student/announcements" className={`nav-link-dash${pathname === "/dashboard/student/announcements" ? " active" : ""}`} onClick={() => setNavOpen(false)}>Announcements</Link>
           <Link href="/dashboard/student/history" className={`nav-link-dash${pathname === "/dashboard/student/history" ? " active" : ""}`} onClick={() => setNavOpen(false)}>History</Link>
-          <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`} onClick={() => setNavOpen(false)}>Support</Link>
+          {SUPPORT_ENABLED && <Link href="/dashboard/student/support" className={`nav-link-dash${pathname === "/dashboard/student/support" ? " active" : ""}`} onClick={() => setNavOpen(false)}>Support</Link>}
           <button className="nav-signout" onClick={() => { setNavOpen(false); setShowSignOutModal(true); }}>Sign out</button>
         </div>
       )}
