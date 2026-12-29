@@ -2,14 +2,17 @@
 
 import { useState, useEffect, useCallback } from "react";
 import type { Assignment } from "@/models/Assignment";
+import type { FileCategory, SubmissionType } from "@/lib/fileTypes";
+
+type SubmissionSettings = { submissionType?: SubmissionType; fileTypes?: FileCategory[] };
 
 interface UseAssignmentsReturn {
   assignments: Assignment[];
   loading: boolean;
   error: string | null;
   refetch: () => void;
-  createAssignment: (data: { classroomId: string; title: string; description?: string; dueDate: string }) => Promise<Assignment | null>;
-  updateAssignment: (id: string, data: { title?: string; description?: string; dueDate?: string }) => Promise<boolean>;
+  createAssignment: (data: { classroomId: string; title: string; description?: string; dueDate: string } & SubmissionSettings) => Promise<Assignment | null>;
+  updateAssignment: (id: string, data: { title?: string; description?: string; dueDate?: string } & SubmissionSettings) => Promise<boolean>;
   deleteAssignment: (id: string) => Promise<boolean>;
   creating: boolean;
 }
@@ -54,7 +57,7 @@ export function useAssignments(filter?: { classroomId?: string; classroomIds?: s
 
   useEffect(() => { fetchAssignments(); }, [fetchAssignments]);
 
-  const createAssignment = useCallback(async (data: { classroomId: string; title: string; description?: string; dueDate: string }): Promise<Assignment | null> => {
+  const createAssignment = useCallback(async (data: { classroomId: string; title: string; description?: string; dueDate: string } & SubmissionSettings): Promise<Assignment | null> => {
     setCreating(true);
     try {
       const res = await fetch("/api/assignments", {
@@ -77,7 +80,7 @@ export function useAssignments(filter?: { classroomId?: string; classroomIds?: s
     }
   }, []);
 
-  const updateAssignment = useCallback(async (id: string, data: { title?: string; description?: string; dueDate?: string }): Promise<boolean> => {
+  const updateAssignment = useCallback(async (id: string, data: { title?: string; description?: string; dueDate?: string } & SubmissionSettings): Promise<boolean> => {
     const res = await fetch(`/api/assignments/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

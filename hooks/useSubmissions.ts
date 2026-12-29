@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import type { Submission } from "@/models/Submission";
+// Submissions as the API returns them (file storage keys stripped).
+import type { PublicSubmission as Submission } from "@/models/Submission";
 
 interface UseSubmissionsOptions {
   studentId?: string;
@@ -14,7 +15,7 @@ interface UseSubmissionsReturn {
   loading: boolean;
   error: string | null;
   refetch: () => void;
-  submit: (data: { studentId: string; assignmentId: string; link: string }) => Promise<Submission | null>;
+  submit: (data: { studentId: string; assignmentId: string; link?: string }) => Promise<Submission | null>;
   updateSubmission: (id: string, link: string, studentId: string) => Promise<Submission | null>;
   deleteSubmission: (id: string, studentId: string) => Promise<boolean>;
   gradeSubmission: (id: string, grade: string, feedback: string) => Promise<Submission | null>;
@@ -66,7 +67,7 @@ export function useSubmissions(options: UseSubmissionsOptions = {}): UseSubmissi
 
   useEffect(() => { fetchSubmissions(); }, [fetchSubmissions]);
 
-  const submit = useCallback(async (data: { studentId: string; assignmentId: string; link: string }): Promise<Submission | null> => {
+  const submit = useCallback(async (data: { studentId: string; assignmentId: string; link?: string }): Promise<Submission | null> => {
     setSubmitting(true);
     try {
       const res = await fetch("/api/submissions", {

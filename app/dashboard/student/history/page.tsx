@@ -8,6 +8,7 @@ import { useAssignments } from "@/hooks/useAssignments";
 import { useSubmissions } from "@/hooks/useSubmissions";
 import { useSessionUser, signOut } from "@/lib/session-client";
 import { SUPPORT_ENABLED } from "@/lib/support";
+import { SubmissionAttachments } from "@/components/SubmissionAttachments";
 
 
 type Filter = "all" | "on-time" | "late" | "graded";
@@ -197,10 +198,6 @@ export default function StudentHistory() {
         ) : (
           <div className="flex flex-col gap-3">
             {filtered.map((sub) => {
-              const isGithub = /^https?:\/\/(www\.)?github\.com\//i.test(sub.link);
-              const stackblitzUrl = isGithub
-                ? sub.link.replace(/^https?:\/\/(www\.)?github\.com\//i, "https://stackblitz.com/github/")
-                : null;
               return (
                 <div key={sub.id} className="card" style={{ padding: 0 }}>
                   <div className="card-body">
@@ -234,41 +231,9 @@ export default function StudentHistory() {
                       Submitted {new Date(sub.submittedAt).toLocaleString()}
                     </div>
 
-                    {/* Link row */}
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, background: "var(--color-paper-2)", border: "1px solid var(--color-border)", borderRadius: 8, padding: "6px 10px", marginBottom: sub.grade || sub.feedback ? 10 : 0 }}>
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: "var(--color-ink-3)" }}>
-                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-                      </svg>
-                      <span style={{ flex: 1, fontSize: 14, color: "var(--color-ink-2)", fontFamily: "var(--mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {sub.link}
-                      </span>
-                      <a
-                        href={sub.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Open link"
-                        className="copy-btn"
-                        style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, borderRadius: 6, background: "var(--color-teal-light, rgba(20,184,166,0.1))", color: "var(--color-teal)" }}
-                      >
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                          <polyline points="15 3 21 3 21 9"/>
-                          <line x1="10" y1="14" x2="21" y2="3"/>
-                        </svg>
-                      </a>
-                      {stackblitzUrl && (
-                        <a
-                          href={stackblitzUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Open in StackBlitz"
-                          className="copy-btn"
-                          style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, borderRadius: 6, background: "#1a1a2e", color: "#fff" }}
-                        >
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-                        </a>
-                      )}
+                    {/* What was handed in: link and/or files */}
+                    <div style={{ marginBottom: sub.grade || sub.feedback ? 10 : 0 }}>
+                      <SubmissionAttachments submission={sub} title={sub.assignmentTitle} />
                     </div>
 
                     {/* Grade + feedback */}

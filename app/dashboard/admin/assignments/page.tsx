@@ -9,6 +9,10 @@ import { useSubmissions } from "@/hooks/useSubmissions";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import { useSessionUser, signOut } from "@/lib/session-client";
 import { SUPPORT_ENABLED } from "@/lib/support";
+import { SubmissionSettingsFields } from "@/components/SubmissionSettingsFields";
+import { SubmissionAttachments } from "@/components/SubmissionAttachments";
+import { ALL_FILE_CATEGORIES, fileCategoriesOf, submissionTypeOf, type FileCategory, type SubmissionType } from "@/lib/fileTypes";
+import type { PublicSubmission } from "@/models/Submission";
 
 
 export default function AdminAssignments() {
@@ -67,14 +71,20 @@ export default function AdminAssignments() {
 
   // Create assignment form
   const [form, setForm] = useState({ title: "", description: "", dueDate: "" });
+  const [formType, setFormType] = useState<{ type: SubmissionType; fileTypes: FileCategory[] }>({ type: "link", fileTypes: ALL_FILE_CATEGORIES });
+  const formTypeValid = formType.type === "link" || formType.fileTypes.length > 0;
   const [created, setCreated] = useState(false);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.title.trim() || !form.dueDate || !selectedClassroomId) return;
-    const result = await createAssignment({ classroomId: selectedClassroomId, title: form.title, description: form.description, dueDate: form.dueDate });
+    if (!form.title.trim() || !form.dueDate || !selectedClassroomId || !formTypeValid) return;
+    const result = await createAssignment({
+      classroomId: selectedClassroomId, title: form.title, description: form.description, dueDate: form.dueDate,
+      submissionType: formType.type, ...(formType.type !== "link" ? { fileTypes: formType.fileTypes } : {}),
+    });
     if (result) {
       setForm({ title: "", description: "", dueDate: "" });
+      setFormType({ type: "link", fileTypes: ALL_FILE_CATEGORIES });
       setCreated(true);
       setTimeout(() => setCreated(false), 2500);
     }
@@ -83,13 +93,14 @@ export default function AdminAssignments() {
   // Edit/delete assignment modal
   type ModalState =
     | { type: "deleteAssignment"; id: string; label: string }
-    | { type: "editAssignment"; id: string; currentTitle: string; currentDescription: string; currentDueDate: string }
+    | { type: "editAssignment"; id: string; currentTitle: string; currentDescription: string; currentDueDate: string; hasSubmissions: boolean }
     | null;
   const [modal, setModal] = useState<ModalState>(null);
   const [modalInput, setModalInput] = useState("");
   const [modalDateInput, setModalDateInput] = useState("");
   const [modalDescInput, setModalDescInput] = useState("");
   const [modalWorking, setModalWorking] = useState(false);
+  const [modalType, setModalType] = useState<{ type: SubmissionType; fileTypes: FileCategory[] }>({ type: "link", fileTypes: ALL_FILE_CATEGORIES });
 
   async function handleModalConfirm() {
     if (!modal) return;
@@ -102,6 +113,8 @@ export default function AdminAssignments() {
           title: modalInput.trim() || undefined,
           description: modalDescInput,
           dueDate: modalDateInput || undefined,
+          submissionType: modalType.type,
+          ...(modalType.type !== "link" ? { fileTypes: modalType.fileTypes } : {}),
         });
       }
     } finally {
@@ -111,32 +124,34 @@ export default function AdminAssignments() {
   }
 
   function openEditAssignment(id: string, title: string, description: string, dueDate: string) {
+    const a = assignments.find((x) => x.id === id);
     setModalInput(title);
     setModalDescInput(description);
     setModalDateInput(dueDate);
-    setModal({ type: "editAssignment", id, currentTitle: title, currentDescription: description, currentDueDate: dueDate });
+    setModalType({ type: a ? submissionTypeOf(a) : "link", fileTypes: a ? fileCategoriesOf(a) : ALL_FILE_CATEGORIES });
+    setModal({ type: "editAssignment", id, currentTitle: title, currentDescription: description, currentDueDate: dueDate, hasSubmissions: submissions.some((sub) => sub.assignmentId === id) });
   }
   function openDeleteAssignment(id: string, title: string) {
     setModal({ type: "deleteAssignment", id, label: title });
   }
 
   // Grade modal
-  type GradeModal = { submissionId: string; studentName: string; assignmentTitle: string; link: string; currentGrade: string; currentFeedback: string } | null;
+  type GradeModal = { submission: PublicSubmission; submissionId: string; studentName: string; assignmentTitle: string; currentGrade: string; currentFeedback: string } | null;
   const [gradeModal, setGradeModal] = useState<GradeModal>(null);
   const [gradeInput, setGradeInput] = useState("");
   const [feedbackInput, setFeedbackInput] = useState("");
   const [gradeSaving, setGradeSaving] = useState(false);
 
-  function openGradeModal(sub: { id: string; studentId: string; assignmentId: string; link: string; grade?: string; feedback?: string }) {
+  function openGradeModal(sub: PublicSubmission) {
     const student = enrolledStudents.find((s) => s.id === sub.studentId);
     const assignment = assignments.find((a) => a.id === sub.assignmentId);
     setGradeInput(sub.grade ?? "");
     setFeedbackInput(sub.feedback ?? "");
     setGradeModal({
+      submission: sub,
       submissionId: sub.id,
       studentName: student?.name ?? "Student",
       assignmentTitle: assignment?.title ?? "Assignment",
-      link: sub.link,
       currentGrade: sub.grade ?? "",
       currentFeedback: sub.feedback ?? "",
     });
@@ -281,6 +296,9 @@ export default function AdminAssignments() {
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
                 disabled={creating || !selectedClassroomId}
               />
+              <div className="mt-3">
+                <SubmissionSettingsFields type={formType.type} fileTypes={formType.fileTypes} onChange={(n) => setFormType(n)} disabled={creating || !selectedClassroomId} />
+              </div>
               <div className="form-actions">
                 {created && (
                   <span className="success-msg">
@@ -288,7 +306,7 @@ export default function AdminAssignments() {
                     Assignment created
                   </span>
                 )}
-                <button className="create-btn" type="submit" disabled={creating || !form.title.trim() || !form.dueDate || !selectedClassroomId}>
+                <button className="create-btn" type="submit" disabled={creating || !form.title.trim() || !form.dueDate || !selectedClassroomId || !formTypeValid}>
                   {creating ? "Creating…" : "Create"}
                 </button>
               </div>
@@ -386,20 +404,32 @@ export default function AdminAssignments() {
                     {assignments.map((a) => {
                       const submission = submissionMap.get(`${s.id}:${a.id}`);
                       const link = submission?.link;
+                      const fileCount = submission?.files?.length ?? 0;
                       const isGithub = link ? /^https?:\/\/(www\.)?github\.com\//i.test(link) : false;
                       const stackblitzUrl = isGithub ? link!.replace(/^https?:\/\/(www\.)?github\.com\//i, "https://stackblitz.com/github/") : null;
                       return (
                         <td key={a.id} className="center">
-                          {link && submission ? (
+                          {submission ? (
                             <div className="flex flex-col items-center gap-1">
                               <div className="inline-flex items-center gap-1">
-                                <a href={link} target="_blank" rel="noopener noreferrer" title={link} className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-teal-light text-teal hover:bg-teal hover:text-white transition-colors">
+                                {link && <a href={link} target="_blank" rel="noopener noreferrer" title={link} className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-teal-light text-teal hover:bg-teal hover:text-white transition-colors">
                                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                                     <polyline points="15 3 21 3 21 9"/>
                                     <line x1="10" y1="14" x2="21" y2="3"/>
                                   </svg>
-                                </a>
+                                </a>}
+                                {fileCount > 0 && (
+                                  <button
+                                    title={`${fileCount} file${fileCount === 1 ? "" : "s"} — open to view`}
+                                    className="inline-flex items-center justify-center gap-0.5 h-6 px-1.5 rounded-md bg-teal-light text-teal hover:bg-teal hover:text-white transition-colors"
+                                    style={{ border: "none", cursor: "pointer", fontSize: 11, fontWeight: 700 }}
+                                    onClick={() => openGradeModal(submission)}
+                                  >
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                                    {fileCount}
+                                  </button>
+                                )}
                                 {stackblitzUrl && (
                                   <a href={stackblitzUrl} target="_blank" rel="noopener noreferrer" title="Open in StackBlitz" className="inline-flex items-center justify-center w-6 h-6 rounded-md transition-colors" style={{ background: "#1a1a2e", color: "#fff" }}>
                                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
@@ -475,10 +505,14 @@ export default function AdminAssignments() {
                   <input type="text" className="form-input" value={modalInput} onChange={(e) => setModalInput(e.target.value)} placeholder="Title" autoFocus />
                   <input type="date" className="form-input" value={modalDateInput} onChange={(e) => setModalDateInput(e.target.value)} />
                   <textarea className="form-textarea" rows={2} value={modalDescInput} onChange={(e) => setModalDescInput(e.target.value)} placeholder="Description (optional)" />
+                  <SubmissionSettingsFields type={modalType.type} fileTypes={modalType.fileTypes} onChange={(n) => setModalType(n)} disabled={modalWorking} />
+                  {modal.hasSubmissions && (
+                    <p className="text-[12px] text-ink-3" style={{ margin: 0 }}>Existing submissions stay as they are. Changes apply to new submissions and edits.</p>
+                  )}
                 </div>
                 <div className="flex gap-2 justify-end">
                   <button className="px-4 py-2 rounded-lg border border-border text-ink-2 text-[14px] font-medium bg-paper-2 hover:bg-paper-3 transition-colors" onClick={() => setModal(null)} disabled={modalWorking}>Cancel</button>
-                  <button className="btn-primary" style={{ padding: "8px 18px", fontSize: 14 }} onClick={handleModalConfirm} disabled={modalWorking || !modalInput.trim()}>{modalWorking ? "Saving…" : "Save"}</button>
+                  <button className="btn-primary" style={{ padding: "8px 18px", fontSize: 14 }} onClick={handleModalConfirm} disabled={modalWorking || !modalInput.trim() || (modalType.type !== "link" && modalType.fileTypes.length === 0)}>{modalWorking ? "Saving…" : "Save"}</button>
                 </div>
               </>
             )}
@@ -489,26 +523,12 @@ export default function AdminAssignments() {
       {/* Grade modal */}
       {gradeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(0,0,0,0.35)]" onClick={(e) => { if (e.target === e.currentTarget) setGradeModal(null); }}>
-          <div className="bg-paper border border-border rounded-2xl shadow-xl w-full max-w-[440px] mx-4 p-6 flex flex-col gap-4">
+          <div className="bg-paper border border-border rounded-2xl shadow-xl w-full max-w-[520px] mx-4 p-6 flex flex-col gap-4" style={{ maxHeight: "92vh", overflowY: "auto" }}>
             <div>
               <h2 className="font-serif text-[20px] text-ink leading-tight mb-1">Grade submission</h2>
               <p className="text-[13px] text-ink-3"><span className="font-medium text-ink">{gradeModal.studentName}</span> &mdash; {gradeModal.assignmentTitle}</p>
             </div>
-            <div className="flex items-center gap-2 bg-paper-2 border border-border rounded-lg px-3 py-2">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, color: "var(--color-ink-3)" }}>
-                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-              </svg>
-              <span className="text-[12px] text-ink-2 font-mono flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{gradeModal.link}</span>
-              <a href={gradeModal.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-teal-light text-teal hover:bg-teal hover:text-white transition-colors flex-shrink-0">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              </a>
-              {/^https?:\/\/(www\.)?github\.com\//i.test(gradeModal.link) && (
-                <a href={gradeModal.link.replace(/^https?:\/\/(www\.)?github\.com\//i, "https://stackblitz.com/github/")} target="_blank" rel="noopener noreferrer" title="Open in StackBlitz" className="inline-flex items-center justify-center w-6 h-6 rounded-md flex-shrink-0 transition-colors" style={{ background: "#1a1a2e", color: "#fff" }}>
-                  <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-                </a>
-              )}
-            </div>
+            <SubmissionAttachments submission={gradeModal.submission} title={`${gradeModal.studentName} — ${gradeModal.assignmentTitle}`} />
             <div className="flex flex-col gap-1">
               <label className="text-[11px] text-ink-3 font-medium uppercase tracking-wide">Grade</label>
               <input type="text" className="form-input" placeholder="e.g. A, 85/100, 9/10" value={gradeInput} onChange={(e) => setGradeInput(e.target.value)} autoFocus />

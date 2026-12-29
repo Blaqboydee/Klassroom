@@ -10,6 +10,7 @@
 import { randomBytes } from "crypto";
 import {
   S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, DeleteObjectsCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -54,8 +55,11 @@ export async function signedUploadUrl(key: string, contentType: string, size: nu
   );
 }
 
-/** Signed URL to read a file, for a few minutes. `inline` opens it in the browser instead of downloading. */
-export async function signedDownloadUrl(key: string, fileName: string, inline = true, expiresIn = 300): Promise<string> {
+/**
+ * Signed URL to read a file, for a few minutes. `inline` opens it in the browser instead of downloading.
+ * `contentType` overrides the stored type (used to serve anything risky as a plain download).
+ */
+export async function signedDownloadUrl(key: string, fileName: string, inline = true, expiresIn = 300, contentType?: string): Promise<string> {
   const safeName = fileName.replace(/["\\\r\n]/g, "_");
   return getSignedUrl(
     s3(),
@@ -63,6 +67,7 @@ export async function signedDownloadUrl(key: string, fileName: string, inline = 
       Bucket: bucket(),
       Key: key,
       ResponseContentDisposition: `${inline ? "inline" : "attachment"}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      ...(contentType ? { ResponseContentType: contentType } : {}),
     }),
     { expiresIn },
   );
@@ -103,4 +108,28 @@ export async function deleteObjects(keys: string[]): Promise<void> {
       Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
     })).catch(() => { /* best-effort */ });
   }
+}
+
+/** Whole object as UTF-8 text, refusing anything over `maxBytes`. Null if missing or too big. */
+export async function readObjectText(key: string, maxBytes: number): Promise<string | null> {
+  try {
+    const res = await s3().send(new GetObjectCommand({ Bucket: bucket(), Key: key }));
+    if ((res.ContentLength ?? 0) > maxBytes) return null;
+    return await (res.Body as { transformToString: (enc?: string) => Promise<string> }).transformToString("utf-8");
+  } catch {
+    return null;
+  }
+}
+
+/** Delete every object under a prefix (e.g. a whole classroom's uploads). Best-effort. */
+export async function deletePrefix(prefix: string): Promise<void> {
+  if (!prefix.endsWith("/") || prefix.length < 3) throw new Error("deletePrefix needs a folder-like prefix ending in /");
+  let token: string | undefined;
+  do {
+    const page = await s3().send(new ListObjectsV2Command({ Bucket: bucket(), Prefix: prefix, ContinuationToken: token })).catch(() => null);
+    if (!page) return;
+    const keys = (page.Contents ?? []).map((o) => o.Key!).filter(Boolean);
+    if (keys.length > 0) await deleteObjects(keys);
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
 }

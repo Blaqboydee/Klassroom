@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { findAssignmentsByClassroomIds, createAssignment, findUsersByIds } from "../../../lib/db";
 import { sendNewAssignmentEmails } from "../../../lib/email";
 import { requireUser, requireClassroomOwner, filterAccessibleClassroomIds } from "../../../lib/auth";
+import { parseSubmissionSettings, ALL_FILE_CATEGORIES } from "../../../lib/fileTypes";
 
 // GET /api/assignments?classroomId=… (repeatable) — assignments for classrooms
 // the caller owns (admin) or is enrolled in (student). Others are silently dropped.
@@ -28,6 +29,9 @@ export async function POST(req: NextRequest) {
     dueDate?: string;
     classroomId?: string;
   };
+  const settings = parseSubmissionSettings(body as { submissionType?: unknown; fileTypes?: unknown });
+  if ("error" in settings) return NextResponse.json({ error: settings.error }, { status: 400 });
+  const submissionType = settings.submissionType ?? "link";
 
   if (!title || !dueDate || !classroomId) {
     return NextResponse.json({ error: "title, dueDate, and classroomId are required" }, { status: 400 });
@@ -43,6 +47,8 @@ export async function POST(req: NextRequest) {
     description: description ?? "",
     dueDate,
     createdAt: new Date().toISOString(),
+    submissionType,
+    ...(submissionType !== "link" ? { fileTypes: settings.fileTypes ?? ALL_FILE_CATEGORIES } : {}),
   });
 
   // Fire-and-forget: email enrolled students who opted in

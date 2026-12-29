@@ -10,6 +10,7 @@ import type { Challenge, ChallengeSubmission } from "@/models/Challenge";
 import { useSessionUser, signOut } from "@/lib/session-client";
 import { SUPPORT_ENABLED } from "@/lib/support";
 import { linkError } from "@/lib/validation";
+import { SubmissionPanel } from "@/components/SubmissionPanel";
 
 interface ClassStreak { classroomId: string; classroomName: string; streak: number; lastSubmissionDate: string | null; }
 interface ClassAttendance {
@@ -39,7 +40,7 @@ export default function StudentDashboard() {
   const { assignments, loading: assignmentsLoading, error: assignmentsError } = useAssignments(
     !classroomsLoading || enrolledClassroomIds.length > 0 ? { classroomIds: enrolledClassroomIds } : { classroomIds: [] }
   );
-  const { submissions, loading: submissionsLoading, submit, updateSubmission, deleteSubmission } = useSubmissions({ studentId: studentId || undefined });
+  const { submissions, loading: submissionsLoading, refetch: refetchSubmissions } = useSubmissions({ studentId: studentId || undefined });
 
   // Per-class streaks, derived on read (refreshed after each submission)
   const [streaks, setStreaks] = useState<ClassStreak[]>([]);
@@ -134,16 +135,7 @@ export default function StudentDashboard() {
     if (studentId) { fetchStreaks(studentId); fetchProfile(studentId); fetchAttendance(studentId); }
   }, [studentId]);
 
-  const [linkValues, setLinkValues] = useState<Record<string, string>>({});
-  const [linkErrors, setLinkErrors] = useState<Record<string, string>>({});
-  const [submittingId, setSubmittingId] = useState<string | null>(null);
 
-  // Edit/delete submission state
-  const [editingSubId, setEditingSubId] = useState<string | null>(null); // submissionId being edited
-  const [editLinkValue, setEditLinkValue] = useState("");
-  const [editLinkError, setEditLinkError] = useState<string | null>(null);
-  const [savingSubId, setSavingSubId] = useState<string | null>(null);
-  const [deletingSubId, setDeletingSubId] = useState<string | null>(null);
 
   function validateLink(url: string): string | null {
     return url.trim() ? linkError(url) : null;
@@ -223,40 +215,6 @@ export default function StudentDashboard() {
 
   // Build a quick lookup: assignmentId → submission
   const submissionMap = Object.fromEntries(submissions.map((s) => [s.assignmentId, s]));
-
-  async function handleSubmit(assignmentId: string, dueDate: string) {
-    const link = linkValues[assignmentId]?.trim();
-    if (!link || !studentId) return;
-    const err = validateLink(link);
-    if (err) { setLinkErrors((v) => ({ ...v, [assignmentId]: err })); return; }
-    setLinkErrors((v) => { const next = { ...v }; delete next[assignmentId]; return next; });
-    setSubmittingId(assignmentId);
-    await submit({ studentId, assignmentId, link });
-    setLinkValues((v) => { const next = { ...v }; delete next[assignmentId]; return next; });
-    setSubmittingId(null);
-    void dueDate; // isLate computed server-side
-    // Refresh streak from server after submission
-    fetchStreaks(studentId);
-  }
-
-  async function handleEditSave(sub: { id: string }) {
-    const err = validateLink(editLinkValue);
-    if (err) { setEditLinkError(err); return; }
-    setSavingSubId(sub.id);
-    await updateSubmission(sub.id, editLinkValue.trim(), studentId);
-    setSavingSubId(null);
-    setEditingSubId(null);
-    setEditLinkValue("");
-    setEditLinkError(null);
-    fetchStreaks(studentId);
-  }
-
-  async function handleDeleteSubmission(subId: string) {
-    setDeletingSubId(subId);
-    await deleteSubmission(subId, studentId);
-    setDeletingSubId(null);
-    fetchStreaks(studentId);
-  }
 
   const [leavingClassroomId, setLeavingClassroomId] = useState<string | null>(null);
   const [leaveConfirmId, setLeaveConfirmId] = useState<string | null>(null);
@@ -615,113 +573,11 @@ export default function StudentDashboard() {
               )}
             </div>
 
-            {sub && editingSubId === sub.id ? (
-              <div className="submit-form mt-3">
-                <div className="flex-1 flex flex-col gap-1">
-                  <input
-                    type="url"
-                    className={`submit-input${editLinkError ? " error" : ""}`}
-                    value={editLinkValue}
-                    onChange={(e) => { setEditLinkValue(e.target.value); setEditLinkError(null); }}
-                    disabled={savingSubId === sub.id}
-                    autoFocus
-                  />
-                  {editLinkError && <p className="text-[12px] text-red">{editLinkError}</p>}
-                </div>
-                <button
-                  className="submit-btn-dash"
-                  onClick={() => handleEditSave(sub)}
-                  disabled={!editLinkValue.trim() || savingSubId === sub.id}
-                >
-                  {savingSubId === sub.id ? "Saving…" : "Save"}
-                </button>
-                <button
-                  className="copy-btn"
-                  style={{ padding: "6px 10px", fontSize: 14, color: "var(--color-ink-3)" }}
-                  onClick={() => { setEditingSubId(null); setEditLinkValue(""); setEditLinkError(null); }}
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : sub?.link && (
-              <div className="flex flex-col gap-2">
-                <div className="submitted-link" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-                </svg>
-                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub.link}</span>
-                <button
-                  className="copy-btn"
-                  title="Edit submission"
-                  onClick={() => { setEditingSubId(sub.id); setEditLinkValue(sub.link); setEditLinkError(null); }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                  </svg>
-                </button>
-                <button
-                  className="copy-btn"
-                  title="Delete submission"
-                  style={{ color: "#dc2626" }}
-                  disabled={deletingSubId === sub.id}
-                  onClick={() => handleDeleteSubmission(sub.id)}
-                >
-                  {deletingSubId === sub.id
-                    ? <span style={{ fontSize: 14 }}>…</span>
-                    : <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="3 6 5 6 21 6"/>
-                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-                        <path d="M10 11v6M14 11v6"/>
-                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-                      </svg>
-                  }
-                </button>
-              </div>
-                {(sub.grade || sub.feedback) && (
-                  <div style={{ background: "var(--color-paper-2)", border: "1px solid var(--color-border)", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
-                    {sub.grade && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{ fontSize: 14, fontWeight: 600, color: "var(--color-ink-3)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Grade</span>
-                        <span style={{ fontFamily: "var(--mono)", fontWeight: 700, fontSize: 14, color: "var(--color-teal)" }}>{sub.grade}</span>
-                      </div>
-                    )}
-                    {sub.feedback && (
-                      <p style={{ fontSize: 14, color: "var(--color-ink-2)", margin: 0, lineHeight: 1.5 }}>{sub.feedback}</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!sub && (
-              <div className="submit-form">
-                <div className="flex-1 flex flex-col gap-1">
-                  <input
-                    type="url"
-                    className={`submit-input${linkErrors[a.id] ? " error" : ""}`}
-                    placeholder="https://github.com/you/project or deployment URL"
-                    value={linkValues[a.id] ?? ""}
-                    onChange={(e) => {
-                      setLinkValues((v) => ({ ...v, [a.id]: e.target.value }));
-                      if (linkErrors[a.id]) setLinkErrors((v) => { const next = { ...v }; delete next[a.id]; return next; });
-                    }}
-                    disabled={submittingId === a.id}
-                  />
-                  {linkErrors[a.id] && (
-                    <p className="text-[12px] text-red">{linkErrors[a.id]}</p>
-                  )}
-                </div>
-                <button
-                  className="submit-btn-dash"
-                  onClick={() => handleSubmit(a.id, a.dueDate)}
-                  disabled={!linkValues[a.id]?.trim() || submittingId === a.id}
-                >
-                  {submittingId === a.id ? "Submitting…" : "Submit"}
-                </button>
-              </div>
-            )}
+            <SubmissionPanel
+              assignment={a}
+              submission={sub}
+              onChanged={() => { refetchSubmissions(); if (studentId) fetchStreaks(studentId); }}
+            />
           </div>
           );
         })}

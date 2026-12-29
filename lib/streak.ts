@@ -45,7 +45,8 @@ function dueDeadline(dueDate: string): number {
  */
 export function computeStreak(
   assignments: Assignment[],
-  submissions: Submission[],
+  // Only these fields matter, so both server records and browser copies (no file keys) work.
+  submissions: Pick<Submission, "assignmentId" | "submittedAt" | "isLate">[],
   now: Date = new Date(),
 ): StreakResult {
   const lastSubmissionDate = submissions.reduce<string | null>(

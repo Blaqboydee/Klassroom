@@ -8,7 +8,7 @@ import { useAssignments } from "@/hooks/useAssignments";
 import { useSubmissions } from "@/hooks/useSubmissions";
 import { useClassrooms } from "@/hooks/useClassrooms";
 import { computeStreak } from "@/lib/streak";
-import type { Submission } from "@/models/Submission";
+import type { PublicSubmission as Submission } from "@/models/Submission";
 import { useSessionUser, signOut } from "@/lib/session-client";
 import { SUPPORT_ENABLED } from "@/lib/support";
 import { PasswordInviteBanner } from "@/components/PasswordInviteBanner";

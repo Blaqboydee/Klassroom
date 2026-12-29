@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateClassroom, deleteClassroomCascade, deleteNotesByClassroomId } from "../../../../lib/db";
-import { deleteObjects, storageConfigured } from "../../../../lib/storage";
+import { deleteObjects, deletePrefix, storageConfigured } from "../../../../lib/storage";
 import { requireClassroomOwner } from "../../../../lib/auth";
 
 // PATCH /api/classrooms/:id — rename a classroom (owner only)
@@ -30,6 +30,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!deleted) return NextResponse.json({ error: "Classroom not found" }, { status: 404 });
   // Class notes and their PDFs go with the classroom.
   const noteKeys = await deleteNotesByClassroomId(id);
-  if (noteKeys.length > 0 && storageConfigured()) await deleteObjects(noteKeys);
+  if (storageConfigured()) {
+    if (noteKeys.length > 0) await deleteObjects(noteKeys);
+    await deletePrefix(`submissions/${id}/`); // every student upload in this class
+  }
   return NextResponse.json({ success: true });
 }

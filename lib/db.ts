@@ -255,7 +255,7 @@ export async function createAssignment(data: Omit<Assignment, "id">): Promise<As
   return { id: result.insertedId.toHexString(), ...data };
 }
 
-export async function updateAssignment(id: string, data: Partial<Pick<Assignment, "title" | "description" | "dueDate">>): Promise<Assignment | null> {
+export async function updateAssignment(id: string, data: Partial<Pick<Assignment, "title" | "description" | "dueDate" | "submissionType" | "fileTypes">>): Promise<Assignment | null> {
   const db = await getDb();
   const result = await db.collection("assignments").findOneAndUpdate(
     { _id: new ObjectId(id) },
@@ -302,11 +302,21 @@ export async function findSubmissionById(id: string): Promise<Submission | null>
   return toId(doc as Record<string, unknown> & { _id: ObjectId }) as unknown as Submission;
 }
 
-export async function updateSubmission(id: string, data: { link?: string; grade?: string; feedback?: string }): Promise<Submission | null> {
+// `link: null` removes the link (a file-only resubmission).
+export async function updateSubmission(
+  id: string,
+  data: { link?: string | null; files?: Submission["files"]; grade?: string; feedback?: string },
+): Promise<Submission | null> {
   const db = await getDb();
+  const $set: Record<string, unknown> = {};
+  const $unset: Record<string, ""> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined) continue;
+    if (v === null) $unset[k] = ""; else $set[k] = v;
+  }
   const result = await db.collection("submissions").findOneAndUpdate(
     { _id: new ObjectId(id) },
-    { $set: data },
+    { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
     { returnDocument: "after" }
   );
   if (!result) return null;

@@ -3,9 +3,14 @@ import { findSubmissionById, updateSubmission, deleteSubmission, findAssignmentB
 import { sendGradedEmail } from "../../../../lib/email";
 import { requireUser } from "../../../../lib/auth";
 import { linkError } from "../../../../lib/validation";
+import { submissionTypeOf } from "../../../../lib/fileTypes";
+import { attachmentRuleError, resolveSubmissionFiles, toPublicSubmission } from "../../../../lib/submissionFiles";
+import { deleteObjects, storageConfigured } from "../../../../lib/storage";
 
 // PATCH /api/submissions/[id]
-//   Student (owner) updating link:      body = { link: string }
+//   Student (owner) editing:  body = { link?: string | null; files?: [{ key, name }] }
+//     Omitted fields stay as they are. `files` is the complete new list: { existing: i }
+//     for files to keep plus { key, name } for fresh uploads; anything left out is deleted.
 //   Instructor (classroom owner) grading: body = { grade?: string; feedback?: string }
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const check = await requireUser(req);
@@ -13,18 +18,47 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { user } = check;
 
   const { id } = await params;
-  const body = await req.json().catch(() => ({})) as { link?: string; grade?: string; feedback?: string };
+  const body = await req.json().catch(() => ({})) as { link?: string | null; files?: unknown; grade?: string; feedback?: string };
 
   const existing = await findSubmissionById(id);
   if (!existing) return NextResponse.json({ error: "Submission not found" }, { status: 404 });
 
   if (user.role === "student") {
     if (existing.studentId !== user.id) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    if (!body.link?.trim()) return NextResponse.json({ error: "link is required" }, { status: 400 });
-    const badLink = linkError(body.link);
-    if (badLink) return NextResponse.json({ error: badLink }, { status: 400 });
-    const updated = await updateSubmission(id, { link: body.link.trim() });
-    return NextResponse.json({ submission: updated });
+    const assignment = await findAssignmentById(existing.assignmentId);
+    if (!assignment) return NextResponse.json({ error: "Assignment not found" }, { status: 404 });
+    if (body.link === undefined && body.files === undefined) {
+      return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+    }
+
+    // Link: undefined = keep, "" or null = remove, string = replace.
+    let nextLink = existing.link ?? "";
+    if (body.link !== undefined) {
+      nextLink = typeof body.link === "string" ? body.link.trim() : "";
+      if (nextLink) {
+        const badLink = linkError(nextLink);
+        if (badLink) return NextResponse.json({ error: badLink }, { status: 400 });
+      }
+    }
+
+    const currentFiles = existing.files ?? [];
+    const nextFiles = body.files === undefined
+      ? currentFiles
+      : await resolveSubmissionFiles(assignment, user.id, body.files, currentFiles);
+    if ("error" in nextFiles) return NextResponse.json({ error: nextFiles.error }, { status: 400 });
+
+    const ruleError = attachmentRuleError(submissionTypeOf(assignment), Boolean(nextLink), nextFiles.length);
+    if (ruleError) return NextResponse.json({ error: ruleError }, { status: 400 });
+
+    const updated = await updateSubmission(id, {
+      link: nextLink ? nextLink : null,
+      files: nextFiles,
+    });
+    // Files the student dropped are deleted from storage.
+    const keep = new Set(nextFiles.map((f) => f.key));
+    const dropped = currentFiles.filter((f) => !keep.has(f.key)).map((f) => f.key);
+    if (dropped.length > 0 && storageConfigured()) await deleteObjects(dropped);
+    return NextResponse.json({ submission: updated ? toPublicSubmission(updated) : null });
   }
 
   // Admin grading — only for submissions in a classroom they own.
@@ -52,10 +86,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       .catch(() => { /* non-fatal */ });
   }
 
-  return NextResponse.json({ submission: updated });
+  return NextResponse.json({ submission: updated ? toPublicSubmission(updated) : null });
 }
 
-// DELETE /api/submissions/[id] — a student deletes their own submission
+// DELETE /api/submissions/[id] — a student deletes their own submission (and its files)
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const check = await requireUser(req);
   if (check.error) return check.error;
@@ -66,6 +100,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (existing.studentId !== check.user.id) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
   await deleteSubmission(id);
+  const keys = (existing.files ?? []).map((f) => f.key);
+  if (keys.length > 0 && storageConfigured()) await deleteObjects(keys);
 
   // No streak write: streaks are derived on read from submissions (see lib/streak.ts).
   return NextResponse.json({ ok: true });
