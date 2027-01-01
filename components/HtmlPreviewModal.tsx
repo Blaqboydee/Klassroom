@@ -62,8 +62,8 @@ export function HtmlPreviewModal({ submissionId, title, onClose }: { submissionI
           )}
         </div>
         <p className="text-[11px] text-ink-3 px-4 py-2">
-          Built from the uploaded files: linked CSS/JS are inlined and images shown. Pages that load files from folders
-          not included in the upload may look different from the student&apos;s computer.
+          Built from the uploaded files: linked CSS/JS are inlined and images shown. localStorage works but starts empty
+          and resets when you reload. Pages that load files not included in the upload may look different from the student&apos;s computer.
         </p>
       </div>
     </div>

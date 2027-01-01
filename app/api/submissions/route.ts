@@ -3,6 +3,7 @@ import { findSubmissions, createSubmission, findAssignmentById, findAssignmentsB
 import { requireUser, requireStudent, filterAccessibleClassroomIds, accessibleClassrooms } from "../../../lib/auth";
 import { linkError } from "../../../lib/validation";
 import { submissionTypeOf } from "../../../lib/fileTypes";
+import { isAfterDue } from "../../../lib/streak";
 import { attachmentRuleError, resolveSubmissionFiles, toPublicSubmission } from "../../../lib/submissionFiles";
 
 // GET /api/submissions — filters: ?studentId=, ?assignmentId=, ?classroomId= (repeatable)
@@ -70,12 +71,10 @@ export async function POST(req: NextRequest) {
   const ruleError = attachmentRuleError(submissionTypeOf(assignment), Boolean(trimmedLink), resolved.length);
   if (ruleError) return NextResponse.json({ error: ruleError }, { status: 400 });
 
-  const submittedAt = new Date().toISOString();
-
+  const now = new Date();
+  const submittedAt = now.toISOString();
   // Late only after end-of-day (23:59:59 UTC) on the due date
-  const dueEnd = new Date(assignment.dueDate);
-  dueEnd.setUTCHours(23, 59, 59, 999);
-  const isLate = new Date(submittedAt) > dueEnd;
+  const isLate = isAfterDue(assignment.dueDate, now);
 
   const submission = await createSubmission({
     studentId,

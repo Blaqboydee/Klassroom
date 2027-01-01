@@ -19,12 +19,17 @@ export interface StreakResult {
  * End-of-day (23:59:59.999 UTC) on an assignment's due date, in epoch ms.
  * A submission is late only *after* this instant, so an assignment is only
  * "past due" once now is past it — students keep until end of day to submit.
- * This mirrors the late-detection cutoff in POST /api/submissions.
+ * Shared with the submission routes, so "late" means the same thing everywhere.
  */
-function dueDeadline(dueDate: string): number {
+export function dueDeadline(dueDate: string): number {
   const d = new Date(dueDate);
   d.setUTCHours(23, 59, 59, 999);
   return d.getTime();
+}
+
+/** Is `at` after the end of the due date? */
+export function isAfterDue(dueDate: string, at: Date = new Date()): boolean {
+  return at.getTime() > dueDeadline(dueDate);
 }
 
 /**

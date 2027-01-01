@@ -10,6 +10,8 @@ import {
 import { linkError } from "@/lib/validation";
 import { uploadSubmissionFile, formatBytes } from "@/lib/submissionUpload";
 import { SubmissionAttachments } from "./SubmissionAttachments";
+import { SubmissionTimeline } from "./SubmissionFlags";
+import { isAfterDue } from "@/lib/streak";
 
 /**
  * A student's hand-in area for one assignment: submit, view, edit or delete,
@@ -128,6 +130,7 @@ export function SubmissionPanel({ assignment, submission, onChanged }: {
   if (submission && !formOpen) {
     return (
       <div className="flex flex-col gap-2 mt-2">
+        <SubmissionTimeline submission={submission} audience="student" />
         <SubmissionAttachments submission={submission} title={assignment.title} showPreview />
         <div className="flex items-center gap-2 flex-wrap">
           {!confirmDelete ? (
@@ -162,8 +165,21 @@ export function SubmissionPanel({ assignment, submission, onChanged }: {
   // ── New submission or editing ──
   const existingFiles = submission?.files ?? [];
   const canAddMore = keptCount + newFiles.length < MAX_SUBMISSION_FILES;
+  const pastDue = isAfterDue(assignment.dueDate);
+  const editWarning = submission
+    ? submission.grade || submission.feedback
+      ? "This has already been graded. If you change it, your instructor will see that it changed after grading."
+      : pastDue
+        ? "The due date has passed. Your submission keeps its original time, but your instructor will see it was changed late."
+        : null
+    : null;
   return (
     <div className="flex flex-col gap-2 mt-3">
+      {editWarning && (
+        <p className="text-[12px]" style={{ margin: 0, background: "rgba(217,119,6,0.1)", border: "1px solid rgba(217,119,6,0.35)", color: "#92400e", borderRadius: 8, padding: "6px 10px" }}>
+          ⚠ {editWarning}
+        </p>
+      )}
       {acceptsLink && (
         <input
           type="url"

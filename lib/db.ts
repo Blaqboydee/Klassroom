@@ -305,7 +305,10 @@ export async function findSubmissionById(id: string): Promise<Submission | null>
 // `link: null` removes the link (a file-only resubmission).
 export async function updateSubmission(
   id: string,
-  data: { link?: string | null; files?: Submission["files"]; grade?: string; feedback?: string },
+  data: {
+    link?: string | null; files?: Submission["files"]; grade?: string; feedback?: string;
+    lastEditedAt?: string; lateEditedAt?: string; editedAfterGradingAt?: string | null; gradedAt?: string;
+  },
 ): Promise<Submission | null> {
   const db = await getDb();
   const $set: Record<string, unknown> = {};

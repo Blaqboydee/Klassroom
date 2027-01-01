@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSubmissionViewer } from "../../../../../lib/submissionAccess";
 import { readObjectText, signedDownloadUrl } from "../../../../../lib/storage";
 import { extensionOf, IMAGE_EXTENSIONS } from "../../../../../lib/fileTypes";
+import { injectPreviewShim } from "../../../../../lib/previewShim";
 import type { SubmissionFile } from "@/models/Submission";
 
 const MAX_TEXT_BYTES = 2 * 1024 * 1024; // per HTML/CSS/JS file
@@ -91,6 +92,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const url = await imageUrl(ref);
     return url ? `url(${q}${url}${q})` : whole;
   });
+
+  // 4. Working (in-memory) localStorage/sessionStorage — the sandbox denies the real ones.
+  html = injectPreviewShim(html);
 
   return NextResponse.json(
     { html, entry: entry.name, pages },

@@ -11,6 +11,7 @@ import { useSessionUser, signOut } from "@/lib/session-client";
 import { SUPPORT_ENABLED } from "@/lib/support";
 import { SubmissionSettingsFields } from "@/components/SubmissionSettingsFields";
 import { SubmissionAttachments } from "@/components/SubmissionAttachments";
+import { SubmissionTimeline, SubmissionFlagBadges } from "@/components/SubmissionFlags";
 import { ALL_FILE_CATEGORIES, fileCategoriesOf, submissionTypeOf, type FileCategory, type SubmissionType } from "@/lib/fileTypes";
 import type { PublicSubmission } from "@/models/Submission";
 
@@ -174,6 +175,8 @@ export default function AdminAssignments() {
         const sub = submissionMap.get(`${s.id}:${a.id}`);
         if (!sub) return "–";
         const parts = [sub.isLate ? "Late" : "Submitted"];
+        if (sub.lateEditedAt) parts.push("Edited after due date");
+        if (sub.editedAfterGradingAt) parts.push("Changed after grading");
         if (sub.grade) parts.push(`Grade: ${sub.grade}`);
         if (sub.feedback) parts.push(`Feedback: ${sub.feedback}`);
         return parts.join(" | ");
@@ -450,6 +453,7 @@ export default function AdminAssignments() {
                               {submission.grade && (
                                 <span style={{ fontSize: 14, fontWeight: 700, color: "var(--color-teal)", fontFamily: "var(--mono)", letterSpacing: "0.04em" }}>{submission.grade}</span>
                               )}
+                              <SubmissionFlagBadges submission={submission} />
                             </div>
                           ) : (
                             <span className="dot-no">–</span>
@@ -528,6 +532,7 @@ export default function AdminAssignments() {
               <h2 className="font-serif text-[20px] text-ink leading-tight mb-1">Grade submission</h2>
               <p className="text-[13px] text-ink-3"><span className="font-medium text-ink">{gradeModal.studentName}</span> &mdash; {gradeModal.assignmentTitle}</p>
             </div>
+            <SubmissionTimeline submission={gradeModal.submission} audience="instructor" />
             <SubmissionAttachments submission={gradeModal.submission} title={`${gradeModal.studentName} — ${gradeModal.assignmentTitle}`} />
             <div className="flex flex-col gap-1">
               <label className="text-[11px] text-ink-3 font-medium uppercase tracking-wide">Grade</label>

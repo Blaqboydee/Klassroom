@@ -4,6 +4,7 @@ import { sendGradedEmail } from "../../../../lib/email";
 import { requireUser } from "../../../../lib/auth";
 import { linkError } from "../../../../lib/validation";
 import { submissionTypeOf } from "../../../../lib/fileTypes";
+import { isAfterDue } from "../../../../lib/streak";
 import { attachmentRuleError, resolveSubmissionFiles, toPublicSubmission } from "../../../../lib/submissionFiles";
 import { deleteObjects, storageConfigured } from "../../../../lib/storage";
 
@@ -50,9 +51,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const ruleError = attachmentRuleError(submissionTypeOf(assignment), Boolean(nextLink), nextFiles.length);
     if (ruleError) return NextResponse.json({ error: ruleError }, { status: 400 });
 
+    // Edits keep the original submitted time and on-time/late status, but leave a
+    // visible trail: when it last changed, whether that was after the due date,
+    // and whether it changed after being graded.
+    const now = new Date();
     const updated = await updateSubmission(id, {
       link: nextLink ? nextLink : null,
       files: nextFiles,
+      lastEditedAt: now.toISOString(),
+      ...(isAfterDue(assignment.dueDate, now) ? { lateEditedAt: now.toISOString() } : {}),
+      ...(existing.grade || existing.feedback ? { editedAfterGradingAt: now.toISOString() } : {}),
     });
     // Files the student dropped are deleted from storage.
     const keep = new Set(nextFiles.map((f) => f.key));
@@ -75,6 +83,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const updated = await updateSubmission(id, {
     ...(body.grade !== undefined ? { grade: body.grade } : {}),
     ...(body.feedback !== undefined ? { feedback: body.feedback } : {}),
+    gradedAt: new Date().toISOString(),
+    editedAfterGradingAt: null, // the instructor has now looked at the current version
   });
 
   // Fire-and-forget: email the student if they opted in and a grade was set
