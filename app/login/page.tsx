@@ -113,7 +113,7 @@ export default function LoginPage() {
           </a>
           <div className="nav-links-row">
             <a href="/signup" className="help-link">Create account</a>
-            <a href="mailto:support@klassroom.com" className="help-link">Need help?</a>
+            <a href="mailto:support@klassroom.cv" className="help-link">Need help?</a>
           </div>
           <button className="auth-burger" aria-label={navOpen ? "Close menu" : "Open menu"} onClick={() => setNavOpen((o) => !o)}>
             {navOpen
@@ -125,7 +125,7 @@ export default function LoginPage() {
         {navOpen && (
           <div className="auth-drawer">
             <a href="/signup" className="help-link" onClick={() => setNavOpen(false)}>Create account</a>
-            <a href="mailto:support@klassroom.com" className="help-link" onClick={() => setNavOpen(false)}>Need help?</a>
+            <a href="mailto:support@klassroom.cv" className="help-link" onClick={() => setNavOpen(false)}>Need help?</a>
           </div>
         )}
 
